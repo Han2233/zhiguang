@@ -1,0 +1,14 @@
+.env
+.env.*
+**/keys/
+*.pem
+*.p12
+*.jks
+*.key
+*.log
+node_modules/
+target/
+dist/
+.DS_Store
+.idea/
+.vscode/
