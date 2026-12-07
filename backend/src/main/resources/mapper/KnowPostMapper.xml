@@ -2,6 +2,36 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.tongji.knowpost.mapper.KnowPostMapper">
 
+    <select id="hasFeedVersionTable" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM information_schema.tables
+                       WHERE table_schema = DATABASE() AND table_name = 'know_post_feed_versions')
+    </select>
+
+    <select id="feedRevision" resultType="long">
+        SELECT COALESCE((SELECT revision FROM know_post_feed_versions WHERE scope_key = #{scope}), 0)
+    </select>
+
+    <!-- Commit the new page versions in the same transaction as the visible post change. -->
+    <insert id="advanceFeedRevisions">
+        INSERT INTO know_post_feed_versions (scope_key, revision)
+        SELECT scopes.scope_key, 1
+        FROM (SELECT 'public' AS scope_key UNION ALL SELECT CONCAT('mine:', #{creatorId})) AS scopes
+        WHERE EXISTS (SELECT 1 FROM know_posts
+                      WHERE id = #{id} AND creator_id = #{creatorId} AND status IN ('published', 'deleted'))
+        ORDER BY scopes.scope_key
+        ON DUPLICATE KEY UPDATE revision = revision + 1
+    </insert>
+
+    <!-- Nickname, avatar and tags are shared across all cards by this author. -->
+    <insert id="advanceAuthorFeedRevisions">
+        INSERT INTO know_post_feed_versions (scope_key, revision)
+        SELECT scopes.scope_key, 1
+        FROM (SELECT 'public' AS scope_key UNION ALL SELECT CONCAT('mine:', #{creatorId})) AS scopes
+        WHERE EXISTS (SELECT 1 FROM know_posts WHERE creator_id = #{creatorId} AND status = 'published')
+        ORDER BY scopes.scope_key
+        ON DUPLICATE KEY UPDATE revision = revision + 1
+    </insert>
+
     <resultMap id="KnowPostResultMap" type="com.tongji.knowpost.model.KnowPost">
         <id property="id" column="id" />
         <result property="tagId" column="tag_id" />

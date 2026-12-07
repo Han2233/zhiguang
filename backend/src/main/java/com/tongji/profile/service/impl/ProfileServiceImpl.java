@@ -3,6 +3,7 @@ package com.tongji.profile.service.impl;
 import com.tongji.profile.api.dto.ProfilePatchRequest;
 import com.tongji.profile.api.dto.ProfileResponse;
 import com.tongji.common.exception.BusinessException;
+import com.tongji.knowpost.cache.PublicFeedRevision;
 import com.tongji.common.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -31,6 +32,7 @@ import com.tongji.profile.service.ProfileService;
 public class ProfileServiceImpl implements ProfileService {
 
     private final UserMapper userMapper;
+    private final PublicFeedRevision feedRevision;
 
     /**
      * 按用户 ID 查询用户实体。
@@ -93,6 +95,9 @@ public class ProfileServiceImpl implements ProfileService {
         // 仅写入非空字段，避免把未提交字段覆盖成 null
         User patch = getUser(req, current);
         userMapper.updateProfile(patch);
+        if (req.nickname() != null || req.tagJson() != null) {
+            feedRevision.advanceAuthor(userId);
+        }
 
         // 更新后回读，保证返回数据为最新快照
         User updated = userMapper.findById(userId);
@@ -154,6 +159,7 @@ public class ProfileServiceImpl implements ProfileService {
         patch.setId(userId);
         patch.setAvatar(avatarUrl);
         userMapper.updateProfile(patch);
+        feedRevision.advanceAuthor(userId);
 
         // 更新后回读，保证返回最新头像地址
         User updated = userMapper.findById(userId);

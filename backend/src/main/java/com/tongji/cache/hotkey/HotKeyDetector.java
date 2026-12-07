@@ -1,13 +1,14 @@
 package com.tongji.cache.hotkey;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.tongji.cache.config.CacheProperties;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import java.util.Arrays;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 
 /**
  * 热键探测器（滑动时间窗口计数 + 热度分级 + TTL 动态扩展）。
@@ -20,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * - 提供 ttlForPublic/ttlForMine：在基准 TTL 上叠加等级扩展秒数，保护热点请求。
  * <p>
  * 并发语义：
- * - 使用 ConcurrentHashMap 存储计数数组，AtomicInteger 维护段游标；
+ * - 使用有容量和空闲时间上限的本地缓存保存计数，AtomicInteger 维护段游标；
  * - 计数递增为无锁数组操作，rotate 仅清零新段，避免大范围写冲突；
  * - 统计为近似滑窗，保证在高并发下的稳定与低开销。
  */
@@ -31,7 +32,7 @@ public class HotKeyDetector {
     /** 缓存配置（包含窗口/分段参数、等级阈值、扩展秒数） */
     private final CacheProperties properties;
     /** 每个 key 的滑窗分段计数数组，长度为 segments */
-    private final Map<String, int[]> counters = new ConcurrentHashMap<>();
+    private final Cache<String, AtomicIntegerArray> counters;
     /** 当前活跃分段索引（原子维护） */
     private final AtomicInteger current = new AtomicInteger(0);
     /** 滑窗分段数量：windowSeconds / segmentSeconds */
@@ -46,6 +47,10 @@ public class HotKeyDetector {
         int segSeconds = properties.getHotkey().getSegmentSeconds();
         int winSeconds = properties.getHotkey().getWindowSeconds();
         this.segments = Math.max(1, winSeconds / Math.max(1, segSeconds));
+        this.counters = Caffeine.newBuilder()
+                .maximumSize(8192)
+                .expireAfterAccess(Duration.ofSeconds(Math.max(1, winSeconds)))
+                .build();
     }
 
     /**
@@ -53,8 +58,7 @@ public class HotKeyDetector {
      * @param key 缓存键
      */
     public void record(String key) {
-        int[] arr = counters.computeIfAbsent(key, k -> new int[segments]);
-        arr[current.get()]++;
+        counters.get(key, k -> new AtomicIntegerArray(segments)).incrementAndGet(current.get());
     }
 
     /**
@@ -63,14 +67,14 @@ public class HotKeyDetector {
      * @return 热度值
      */
     public int heat(String key) {
-        int[] arr = counters.get(key);
+        AtomicIntegerArray arr = counters.getIfPresent(key);
         if (arr == null) {
             return 0;
         }
 
         int sum = 0;
-        for (int v : arr) {
-            sum += v;
+        for (int i = 0; i < arr.length(); i++) {
+            sum += arr.get(i);
         }
         return sum;
     }
@@ -139,10 +143,10 @@ public class HotKeyDetector {
     @Scheduled(fixedRateString = "${cache.hotkey.segment-seconds:10}000")
     public void rotate() {
         int next = (current.get() + 1) % segments;
-        current.set(next);
-        for (int[] arr : counters.values()) {
-            arr[next] = 0;
+        for (AtomicIntegerArray arr : counters.asMap().values()) {
+            arr.set(next, 0);
         }
+        current.set(next);
     }
 
     /**
@@ -151,8 +155,7 @@ public class HotKeyDetector {
      * @param key 缓存键
      */
     public void reset(String key) {
-        int[] arr = counters.get(key);
-        if (arr != null) Arrays.fill(arr, 0);
+        counters.invalidate(key);
     }
 }
 

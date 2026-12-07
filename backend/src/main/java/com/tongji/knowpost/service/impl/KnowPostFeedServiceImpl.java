@@ -1,6 +1,8 @@
 package com.tongji.knowpost.service.impl;
 
 import com.tongji.knowpost.service.KnowPostFeedService;
+import com.tongji.knowpost.cache.PublicFeedCache;
+import com.tongji.knowpost.cache.PublicFeedRevision;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tongji.knowpost.api.dto.FeedItemResponse;
@@ -21,13 +23,15 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.ThreadLocalRandom;
 
 @Service
 public class KnowPostFeedServiceImpl implements KnowPostFeedService {
 
     private final KnowPostMapper mapper;
+    private final PublicFeedCache publicFeed;
+    private final PublicFeedRevision revisions;
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
     private final CounterService counterService;
@@ -52,7 +56,9 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
             ObjectMapper objectMapper,
             CounterService counterService,
             @Qualifier("feedMineCache") Cache<String, FeedPageResponse> feedMineCache,
-            HotKeyDetector hotKey) {
+            HotKeyDetector hotKey, PublicFeedCache publicFeed, PublicFeedRevision revisions) {
+        this.publicFeed = publicFeed;
+        this.revisions = revisions;
         this.mapper = mapper;
         this.redis = redis;
         this.objectMapper = objectMapper;
@@ -61,22 +67,18 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
         this.hotKey = hotKey;
     }
 
-    /** Read the visible page and its ordering from the same database snapshot. */
+    /** Shared cache entries hold ordered public metadata only. */
     @Override
     public FeedPageResponse getPublicFeed(int page, int size, Long currentUserIdNullable) {
         int safeSize = Math.clamp(size, 1, 50);
         int safePage = Math.max(page, 1);
-        long offset = (long) (safePage - 1) * safeSize;
-        List<KnowPostFeedRow> rows = mapper.listFeedPublic(safeSize + 1, offset);
-        boolean hasMore = rows.size() > safeSize;
-        if (hasMore) {
-            rows = rows.subList(0, safeSize);
-        }
-        return new FeedPageResponse(mapRowsToItems(rows, currentUserIdNullable, false), safePage, safeSize, hasMore);
+        PublicFeedCache.Page cached = publicFeed.get(safePage, safeSize);
+        return new FeedPageResponse(enrich(mapRowsToItems(cached.rows(), false), currentUserIdNullable),
+                safePage, safeSize, cached.hasMore());
     }
 
     /**
-     * 叠加用户维度状态，将 liked/faved 根据用户计算覆盖到列表上。
+     * 为本次响应批量读取最新的计数和用户点赞、收藏状态。
      * 不改写底层缓存，避免不同用户状态互相污染。
      * 
      * @param base 基础列表（含计数）
@@ -86,9 +88,13 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
     private List<FeedItemResponse> enrich(List<FeedItemResponse> base, Long uid) {
         List<FeedItemResponse> out = new ArrayList<>(base.size());
 
-        var actions = counterService.getViewerActionsBatch("knowpost", base.stream().map(FeedItemResponse::id).toList(), uid);
+        if (base.isEmpty()) return out;
+        List<String> ids = base.stream().map(FeedItemResponse::id).toList();
+        var pageCounts = counterService.getCountsBatch("knowpost", ids, List.of("like", "fav"));
+        var actions = counterService.getViewerActionsBatch("knowpost", ids, uid);
         for (FeedItemResponse it : base) {
             var viewer = actions.getOrDefault(it.id(), CounterService.ViewerActions.NONE);
+            var counts = pageCounts.get(it.id());
             out.add(new FeedItemResponse(
                     it.id(),
                     it.title(),
@@ -98,25 +104,13 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
                     it.authorAvatar(),
                     it.authorNickname(),
                     it.tagJson(),
-                    it.likeCount(),
-                    it.favoriteCount(),
+                    counts.getOrDefault("like", 0L),
+                    counts.getOrDefault("fav", 0L),
                     viewer.liked(),
                     viewer.faved(),
                     it.isTop()));
         }
         return out;
-    }
-
-    /**
-     * 生成“我的发布”列表的缓存 Key（用户维度）。
-     * 
-     * @param userId 用户 ID
-     * @param page   页码
-     * @param size   每页大小
-     * @return Redis 页面缓存 Key
-     */
-    private String myCacheKey(long userId, int page, int size) {
-        return "feed:mine:" + userId + ":" + size + ":" + page;
     }
 
     /**
@@ -132,56 +126,52 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
     public FeedPageResponse getMyPublished(long userId, int page, int size) {
         int safeSize = Math.min(Math.max(size, 1), 50);
         int safePage = Math.max(page, 1);
-        String key = myCacheKey(userId, safePage, safeSize);
-
-        FeedPageResponse local = feedMineCache.getIfPresent(key);
-        if (local != null) {
+        OptionalLong revision = revisions.currentForAuthor(userId);
+        if (revision.isEmpty()) {
+            return withCurrentCounts(loadMine(userId, safePage, safeSize), userId);
+        }
+        String key = "feed:mine:v3:r" + revision.getAsLong() + ":" + userId + ":" + safeSize + ":" + safePage;
+        FeedPageResponse pageData = feedMineCache.getIfPresent(key);
+        if (pageData != null) {
             hotKey.record(key);
             maybeExtendTtlMine(key);
-            log.info("feed.mine source=local key={} page={} size={} user={}", key, safePage, safeSize, userId);
-            return local;
-        }
-
-        String cached = redis.opsForValue().get(key);
-        if (cached != null) {
-            try {
-                FeedPageResponse cachedResp = objectMapper.readValue(cached, FeedPageResponse.class);
-                boolean hasCounts = cachedResp.items() != null && cachedResp.items().stream()
-                        .allMatch(it -> it.likeCount() != null && it.favoriteCount() != null);
-                if (hasCounts) {
-                    // 覆盖 liked/faved，确保老缓存也能返回用户维度状态
-                    feedMineCache.put(key, cachedResp);
+        } else {
+            String cached = redis.opsForValue().get(key);
+            if (cached != null) {
+                try {
+                    pageData = objectMapper.readValue(cached, FeedPageResponse.class);
+                    feedMineCache.put(key, pageData);
                     hotKey.record(key);
                     maybeExtendTtlMine(key);
-                    log.info("feed.mine source=page key={} page={} size={} user={}", key, safePage, safeSize, userId);
-                    List<FeedItemResponse> enriched = enrich(cachedResp.items(), userId);
-                    return new FeedPageResponse(enriched, cachedResp.page(), cachedResp.size(), cachedResp.hasMore());
+                } catch (Exception e) {
+                    log.debug("Could not read my feed cache for {}", key, e);
                 }
-            } catch (Exception ignored) {
+            }
+            if (pageData == null) {
+                pageData = loadMine(userId, safePage, safeSize);
+                feedMineCache.put(key, pageData);
+                try {
+                    redis.opsForValue().set(key, objectMapper.writeValueAsString(pageData),
+                            Duration.ofSeconds(30 + ThreadLocalRandom.current().nextInt(20)));
+                    hotKey.record(key);
+                } catch (Exception e) {
+                    log.debug("Could not fill my feed cache for {}", key, e);
+                }
             }
         }
+        return withCurrentCounts(pageData, userId);
+    }
 
-        int offset = (safePage - 1) * safeSize;
-        List<KnowPostFeedRow> rows = mapper.listMyPublished(userId, safeSize + 1, offset);
-        boolean hasMore = rows.size() > safeSize;
-        if (hasMore)
-            rows = rows.subList(0, safeSize);
+    private FeedPageResponse loadMine(long userId, int page, int size) {
+        long offset = (page - 1L) * size;
+        if (offset > Integer.MAX_VALUE) return new FeedPageResponse(List.of(), page, size, false);
+        List<KnowPostFeedRow> rows = mapper.listMyPublished(userId, size + 1, (int) offset);
+        boolean hasMore = rows.size() > size;
+        return new FeedPageResponse(mapRowsToItems(hasMore ? rows.subList(0, size) : rows, true), page, size, hasMore);
+    }
 
-        List<FeedItemResponse> items = mapRowsToItems(rows, userId, true);
-
-        FeedPageResponse resp = new FeedPageResponse(items, safePage, safeSize, hasMore);
-        try {
-            String json = objectMapper.writeValueAsString(resp);
-            int baseTtl = 30; // 用户维度列表缓存更短
-            int jitter = ThreadLocalRandom.current().nextInt(20);
-            redis.opsForValue().set(key, json, Duration.ofSeconds(baseTtl + jitter));
-            feedMineCache.put(key, resp);
-            hotKey.record(key);
-        } catch (Exception ignored) {
-        }
-        log.info("feed.mine source=db key={} page={} size={} user={} hasMore={}", key, safePage, safeSize, userId,
-                hasMore);
-        return resp;
+    private FeedPageResponse withCurrentCounts(FeedPageResponse data, long userId) {
+        return new FeedPageResponse(enrich(data.items(), userId), data.page(), data.size(), data.hasMore());
     }
 
     /**
@@ -203,31 +193,21 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
 
     /**
      * 将数据库行映射为响应条目。
-     * 计数通过计数服务填充；liked/faved 按需计算；isTop 仅在个人列表返回。
+     * 静态资料可缓存。计数和个人互动状态在每次响应时读取。
      * 
      * @param rows           查询结果行
-     * @param userIdNullable 当前用户 ID（可空）
      * @param includeIsTop   是否在响应中包含 isTop
      * @return 条目列表
      */
-    private List<FeedItemResponse> mapRowsToItems(List<KnowPostFeedRow> rows, Long userIdNullable,
-            boolean includeIsTop) {
+    private List<FeedItemResponse> mapRowsToItems(List<KnowPostFeedRow> rows, boolean includeIsTop) {
         List<FeedItemResponse> items = new ArrayList<>(rows.size());
 
-        if (rows.isEmpty()) {
-            return items;
-        }
-        List<String> ids = rows.stream().map(row -> String.valueOf(row.getId())).toList();
-        var pageCounts = counterService.getCountsBatch("knowpost", ids, List.of("like", "fav"));
-        var actions = counterService.getViewerActionsBatch("knowpost", ids, userIdNullable);
         for (KnowPostFeedRow r : rows) {
             List<String> tags = parseStringArray(r.getTags());
             List<String> imgs = parseStringArray(r.getImgUrls());
             String cover = imgs.isEmpty() ? null : imgs.getFirst();
 
             String id = String.valueOf(r.getId());
-            Map<String, Long> counts = pageCounts.get(id);
-            var viewer = actions.getOrDefault(id, CounterService.ViewerActions.NONE);
             Boolean isTop = includeIsTop ? r.getIsTop() : null;
 
             items.add(new FeedItemResponse(
@@ -239,10 +219,7 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
                     r.getAuthorAvatar(),
                     r.getAuthorNickname(),
                     r.getAuthorTagJson(),
-                    counts.getOrDefault("like", 0L),
-                    counts.getOrDefault("fav", 0L),
-                    viewer.liked(),
-                    viewer.faved(),
+                    null, null, null, null,
                     isTop));
         }
         return items;

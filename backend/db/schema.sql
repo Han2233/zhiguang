@@ -112,3 +112,10 @@ CREATE TABLE IF NOT EXISTS follower (
 CREATE TABLE IF NOT EXISTS relation_projection_lock (
     user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY
 ) ENGINE=InnoDB;
+
+-- Transactional cache generations for the public and author feeds.
+CREATE TABLE IF NOT EXISTS know_post_feed_versions (
+    scope_key VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    revision BIGINT NOT NULL,
+    PRIMARY KEY (scope_key)
+) ENGINE=InnoDB;

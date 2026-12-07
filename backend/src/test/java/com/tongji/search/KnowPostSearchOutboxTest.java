@@ -1,6 +1,7 @@
 package com.tongji.search;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tongji.knowpost.cache.PublicFeedRevision;
 import com.tongji.cache.hotkey.HotKeyDetector;
 import com.tongji.counter.service.CounterService;
 import com.tongji.counter.service.UserCounterService;
@@ -24,9 +25,10 @@ class KnowPostSearchOutboxTest {
     private final SnowflakeIdGenerator ids = mock(SnowflakeIdGenerator.class);
     private final OutboxMapper outbox = mock(OutboxMapper.class);
     private final ObjectMapper json = new ObjectMapper();
+    private final PublicFeedRevision revision = mock(PublicFeedRevision.class);
     private final KnowPostServiceImpl service = new KnowPostServiceImpl(posts, ids, json, mock(OssProperties.class),
             mock(CounterService.class), mock(UserCounterService.class), mock(StringRedisTemplate.class),
-            Caffeine.newBuilder().build(), mock(HotKeyDetector.class), mock(RagIndexService.class), outbox);
+            Caffeine.newBuilder().build(), mock(HotKeyDetector.class), mock(RagIndexService.class), outbox, revision);
 
     @Test
     void successfulMutationsAllEnqueueAnEventForTheSamePost() throws Exception {
@@ -45,6 +47,7 @@ class KnowPostSearchOutboxTest {
         service.updateVisibility(7, 17, "private");
         service.updateTop(7, 17, true);
         service.delete(7, 17);
+        verify(revision, times(6)).advancePost(17L, 7L);
         var payloads = ArgumentCaptor.forClass(String.class);
         verify(outbox, times(7)).insert(anyLong(), eq("knowpost"), eq(17L), eq("KnowPostChanged"), payloads.capture());
         for (var payload : payloads.getAllValues()) {

@@ -319,6 +319,17 @@ def publish(args, rec, token, p, state, save, ordinal):
                 uid,
             ),
         )
+        if cur.rowcount and not p.get("draft"):
+            cur.execute(
+                "SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() "
+                "AND table_name='know_post_feed_versions'"
+            )
+            if cur.fetchone():
+                cur.execute(
+                    "INSERT INTO know_post_feed_versions (scope_key,revision) VALUES (%s,1),('public',1) "
+                    "ON DUPLICATE KEY UPDATE revision=revision+1",
+                    ("mine:" + str(uid),),
+                )
         db.commit()
         api(base, route, token, "PATCH", json=meta)
         state.update(complete=True, cover_url=cover_url if public else None)

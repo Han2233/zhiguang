@@ -6,6 +6,13 @@ import org.junit.jupiter.api.Test;
 
 public class HotKeyDetectorTest {
     @Test
+    void recordsConcurrentHitsOnTheSameKey() {
+        HotKeyDetector detector = new HotKeyDetector(new CacheProperties());
+        java.util.stream.IntStream.range(0, 10_000).parallel().forEach(i -> detector.record("home"));
+        Assertions.assertEquals(10_000, detector.heat("home"));
+    }
+
+    @Test
     void slidingWindowLevelsAndTtl() {
         CacheProperties props = new CacheProperties();
         props.getHotkey().setWindowSeconds(30);
@@ -41,7 +48,7 @@ public class HotKeyDetectorTest {
         detector.rotate();
         detector.rotate();
         detector.rotate();
-        Assertions.assertTrue(detector.heat(key) >= 0);
+        Assertions.assertEquals(0, detector.heat(key));
     }
 }
 

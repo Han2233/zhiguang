@@ -9,6 +9,7 @@ import com.tongji.common.exception.BusinessException;
 import com.tongji.common.exception.ErrorCode;
 import com.tongji.knowpost.id.SnowflakeIdGenerator;
 import com.tongji.knowpost.mapper.KnowPostMapper;
+import com.tongji.knowpost.cache.PublicFeedRevision;
 import com.tongji.knowpost.model.KnowPost;
 import com.tongji.knowpost.model.KnowPostDetailRow;
 import com.tongji.knowpost.api.dto.KnowPostDetailResponse;
@@ -53,6 +54,7 @@ public class KnowPostServiceImpl implements KnowPostService {
     private final ConcurrentHashMap<String, Object> singleFlight = new ConcurrentHashMap<>();
     private final RagIndexService ragIndexService;
     private final OutboxMapper outboxMapper;
+    private final PublicFeedRevision feedRevision;
 
     // 手动编写构造器，Spring的@Qualifier直接标注在参数上（核心）
     public KnowPostServiceImpl(
@@ -66,7 +68,8 @@ public class KnowPostServiceImpl implements KnowPostService {
             @Qualifier("knowPostDetailCache") Cache<String, KnowPostDetailResponse> knowPostDetailCache,
             HotKeyDetector hotKey,
             RagIndexService ragIndexService,
-            OutboxMapper outboxMapper) {
+            OutboxMapper outboxMapper,
+            PublicFeedRevision feedRevision) {
         this.mapper = mapper;
         this.idGen = idGen;
         this.objectMapper = objectMapper;
@@ -78,6 +81,7 @@ public class KnowPostServiceImpl implements KnowPostService {
         this.hotKey = hotKey;
         this.ragIndexService = ragIndexService;
         this.outboxMapper = outboxMapper;
+        this.feedRevision = feedRevision;
     }
 
     /**
@@ -135,6 +139,7 @@ public class KnowPostServiceImpl implements KnowPostService {
         } catch (Exception e) {
             log.warn("Pre-index after content confirm failed, post {}: {}", id, e.getMessage());
         }
+        feedRevision.advancePost(id, creatorId);
     }
 
     /**
@@ -167,6 +172,7 @@ public class KnowPostServiceImpl implements KnowPostService {
 
         enqueueSearchUpdate(id, "upsert");
         invalidateCache(id);
+        feedRevision.advancePost(id, creatorId);
     }
 
     /**
@@ -196,6 +202,7 @@ public class KnowPostServiceImpl implements KnowPostService {
         } catch (Exception e) {
             log.warn("Pre-index after publish failed, post {}: {}", id, e.getMessage());
         }
+        feedRevision.advancePost(id, creatorId);
     }
 
     /**
@@ -213,6 +220,7 @@ public class KnowPostServiceImpl implements KnowPostService {
 
         enqueueSearchUpdate(id, "upsert");
         invalidateCache(id);
+        feedRevision.advancePost(id, creatorId);
     }
 
     /**
@@ -234,6 +242,7 @@ public class KnowPostServiceImpl implements KnowPostService {
 
         enqueueSearchUpdate(id, "upsert");
         invalidateCache(id);
+        feedRevision.advancePost(id, creatorId);
     }
 
     /**
@@ -250,6 +259,7 @@ public class KnowPostServiceImpl implements KnowPostService {
 
         enqueueSearchUpdate(id, "delete");
         invalidateCache(id);
+        feedRevision.advancePost(id, creatorId);
     }
 
     private void enqueueSearchUpdate(long id, String operation) {
@@ -525,35 +535,14 @@ public class KnowPostServiceImpl implements KnowPostService {
                 base.publishTime());
     }
 
-    /**
-     * 记录内容热度，并根据热度等级延长相关缓存的 TTL。
-     * 延长的缓存包括：
-     * 1. 详情页整页缓存 (knowpost:detail:{id})
-     * 2. Feed 流内容片段缓存 (feed:item:{id})
-     * 这样可以确保热点内容在 Feed 流中也不会轻易过期，避免 Feed 流回源。
-     * 
-     * @param id            内容 ID
-     * @param detailPageKey 详情页缓存 Key
-     */
+    /** Extend the detail entry when it is hot. Feed fragments have their own page-level renewal. */
     private void recordHotKeyAndExtendTtl(long id, String detailPageKey) {
-        // 统一使用 knowpost:{id} 作为热度统计 Key
         String hotKeyId = "knowpost:" + id;
         hotKey.record(hotKeyId);
-
-        int baseTtl = 60;
-        int target = hotKey.ttlForPublic(baseTtl, hotKeyId);
-
-        // 1. 延长详情页缓存
+        int target = hotKey.ttlForPublic(60, hotKeyId);
         Long detailTtl = redis.getExpire(detailPageKey);
-        if (detailTtl < target) {
-            redis.expire(detailPageKey, java.time.Duration.ofSeconds(target));
-        }
-
-        // 2. 延长 Feed 流内容片段缓存
-        String itemKey = "feed:item:" + id;
-        Long itemTtl = redis.getExpire(itemKey);
-        if (itemTtl < target) {
-            redis.expire(itemKey, java.time.Duration.ofSeconds(target));
+        if (detailTtl != null && detailTtl >= 0 && detailTtl < target) {
+            redis.expire(detailPageKey, Duration.ofSeconds(target));
         }
     }
 

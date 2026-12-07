@@ -13,6 +13,14 @@ import java.util.List;
 public interface KnowPostMapper {
     void insertDraft(KnowPost post);
 
+    boolean hasFeedVersionTable();
+
+    long feedRevision(@Param("scope") String scope);
+
+    void advanceFeedRevisions(@Param("id") long id, @Param("creatorId") long creatorId);
+
+    void advanceAuthorFeedRevisions(@Param("creatorId") long creatorId);
+
     KnowPost findById(@Param("id") Long id);
 
     int updateContent(KnowPost post);
@@ -21,7 +29,7 @@ public interface KnowPostMapper {
 
     int publish(@Param("id") Long id, @Param("creatorId") Long creatorId);
 
-    // 首页 Feed 列表（已发布、公开可见），置顶优先，其次按发布时间倒序。
+    // 首页 Feed 列表（已发布、公开可见），按发布时间和 ID 倒序。
     List<KnowPostFeedRow> listFeedPublic(@Param("limit") int limit,
                                          @Param("offset") long offset);
 
