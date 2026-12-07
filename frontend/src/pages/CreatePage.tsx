@@ -2,7 +2,7 @@ import AppLayout from "@/components/layout/AppLayout";
 import MainHeader from "@/components/layout/MainHeader";
 import SectionHeader from "@/components/common/SectionHeader";
 import TagInput from "@/components/common/TagInput";
-import Select from "@/components/common/Select";
+import { useNavigate } from "react-router-dom";
 import { useRef, useState } from "react";
 import { knowpostService, uploadToPresigned, computeSha256 } from "@/services/knowpostService";
 import AuthStatus from "@/features/auth/AuthStatus";
@@ -10,13 +10,11 @@ import { useAuth } from "@/context/AuthContext";
 import styles from "./CreatePage.module.css";
 
 const CreatePage = () => {
-  const { user, tokens } = useAuth();
-  const [type, setType] = useState("图文");
+  const { tokens } = useAuth();
+  const navigate = useNavigate();
   const [tags, setTags] = useState<string[]>([]);
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
-  const [isFree, setIsFree] = useState(true);
-  const [price, setPrice] = useState<number>(0);
   const [visiblePublic, setVisiblePublic] = useState(true);
   const [summary, setSummary] = useState("");
   const [aiSummaryEnabled, setAiSummaryEnabled] = useState(false);
@@ -134,7 +132,7 @@ const CreatePage = () => {
 
       // 5) 发布
       await knowpostService.publish(id);
-      setMessage("发布成功 ✅");
+      navigate(`/post/${id}`, { replace: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "发布失败";
       setError(msg);
@@ -177,7 +175,7 @@ const CreatePage = () => {
     <AppLayout
       header={
         <MainHeader
-          headline="创建新内容"
+          headline="创建图文"
           subtitle="分享你的知识，让更多人受益"
           rightSlot={<AuthStatus />}
         />
@@ -186,7 +184,7 @@ const CreatePage = () => {
       <div className={styles.formCard}>
         <SectionHeader title="基本信息" subtitle="精准描述你的内容，帮助同学快速了解" />
         <div className={styles.formGrid}>
-          <div className={styles.field}>
+          <div className={`${styles.field} ${styles.fullWidth}`}>
             <label className={styles.label} htmlFor="title">
               标题 *
             </label>
@@ -198,23 +196,15 @@ const CreatePage = () => {
               onChange={e => setTitle(e.target.value)}
             />
           </div>
-          <Select
-            id="type"
-            label="内容类型 *"
-            value={type}
-            onChange={setType}
-            options={[
-              { label: "图文", value: "图文" },
-              { label: "视频", value: "视频" }
-            ]}
-          />
           <div className={`${styles.field} ${styles.fullWidth}`}>
-            <label className={styles.label}>图片（多选） *</label>
+            <label className={styles.label}>图片（可选）</label>
             <div
               className={styles.uploadBox}
               role="button"
               tabIndex={0}
+              aria-disabled={imageUploading || submitting}
               onClick={() => {
+                if (imageUploading || submitting) return;
                 if (uploadedImgUrls.length >= MAX_IMAGES) {
                   setError(`最多可选择 ${MAX_IMAGES} 张图片`);
                   return;
@@ -230,6 +220,7 @@ const CreatePage = () => {
                 type="file"
                 accept="image/*"
                 multiple
+                disabled={imageUploading || submitting}
                 className={styles.fileInputHidden}
                 onChange={e => handleSelectImages(e.target.files)}
               />
@@ -283,21 +274,6 @@ const CreatePage = () => {
             </small>
           </div>
           <div className={styles.field}>
-            <label className={styles.label} htmlFor="price">
-              价格
-            </label>
-            <input
-              id="price"
-              className={styles.input}
-              type="number"
-              min="0"
-              step="0.1"
-              value={isFree ? 0 : price}
-              onChange={e => setPrice(Number(e.target.value))}
-              disabled={isFree}
-            />
-          </div>
-          <div className={styles.field}>
             <label className={styles.label} htmlFor="tags">
               标签
             </label>
@@ -307,21 +283,6 @@ const CreatePage = () => {
               onChange={setTags}
               placeholder="输入标签后按回车"
             />
-          </div>
-          <div className={`${styles.field} ${styles.fullWidth}`}>
-            <div
-              className={styles.toggle}
-              role="button"
-              tabIndex={0}
-              onClick={() => setIsFree(prev => !prev)}
-              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setIsFree(prev => !prev); }}
-            >
-              <div>
-                <div className={styles.label}>免费分享</div>
-                <small>{isFree ? "已开启" : "关闭后可设置价格"}</small>
-              </div>
-              <div className={`${styles.switch} ${isFree ? styles.switchOn : ""}`} aria-hidden="true" />
-            </div>
           </div>
           <div className={`${styles.field} ${styles.fullWidth}`}>
             <div
@@ -340,7 +301,7 @@ const CreatePage = () => {
           </div>
         </div>
         <div className={styles.actions}>
-          <button type="button" className={styles.submit} onClick={handlePublish} disabled={submitting}>
+          <button type="button" className={styles.submit} onClick={handlePublish} disabled={submitting || imageUploading}>
             {submitting ? "发布中…" : "发布"}
           </button>
         </div>

@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import AppLayout from "@/components/layout/AppLayout";
 import MainHeader from "@/components/layout/MainHeader";
 import SectionHeader from "@/components/common/SectionHeader";
@@ -13,86 +14,130 @@ import feedStyles from "./HomePage.module.css";
 import { useAuth } from "@/context/AuthContext";
 
 const SearchPage = () => {
-  const [q, setQ] = useState("");
-  const [tags] = useState(""); // 逗号分隔
-  const [size] = useState<number>(20);
+  const { tokens, user } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const term = (params.get("q") ?? "").trim();
+  const signedIn = !!tokens;
+  return (
+    <SearchView
+      key={JSON.stringify([signedIn, user?.id, term])}
+      term={term}
+      signedIn={signedIn}
+      onSubmit={q => setParams({ q })}
+    />
+  );
+};
+
+type SearchViewProps = {
+  term: string;
+  signedIn: boolean;
+  onSubmit: (q: string) => void;
+};
+
+const SearchView = ({ term, signedIn, onSubmit }: SearchViewProps) => {
+  const [q, setQ] = useState(term);
   const [items, setItems] = useState<FeedItem[]>([]);
-  const [after, setAfter] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState<boolean>(false);
-  const [loading, setLoading] = useState(false);
+  const [nextAfter, setNextAfter] = useState<string | null>(null);
+  const [request, setRequest] = useState<{ after?: string }>({});
+  const [loading, setLoading] = useState(signedIn && !!term);
+  const [error, setError] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [suggestLoading, setSuggestLoading] = useState(false);
-  const debounceRef = useRef<number | null>(null);
-  const { user } = useAuth();
-  const [showLoginHint, setShowLoginHint] = useState(false);
 
-  const executeSearch = async (keyword: string) => {
-    const text = keyword.trim();
-    if (!text) return;
-    if (!user) {
-      setShowLoginHint(true);
-    }
-    setQ(text);
+  useEffect(() => {
+    if (!signedIn || !term) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     setLoading(true);
-    try {
-      const resp = await searchService.query({ q: text, size, tags: tags.trim() || undefined });
-      setItems(resp.items ?? []);
-      setAfter(resp.nextAfter ?? null);
-      setHasMore(!!resp.hasMore);
-    } catch {
-      setItems([]);
-      setAfter(null);
-      setHasMore(false);
-    } finally {
-      setLoading(false);
+    setError("");
+    searchService.query({ q: term, after: request.after }, signal)
+      .then(result => {
+        if (signal.aborted) return;
+        setItems(previous => request.after ? [...previous, ...result.items] : result.items);
+        setNextAfter(result.hasMore ? result.nextAfter : null);
+      })
+      .catch(() => {
+        if (!signal.aborted) setError("搜索失败，请重试");
+      })
+      .finally(() => {
+        if (!signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [signedIn, term, request]);
+
+  useEffect(() => {
+    const prefix = q.trim();
+    setSuggestions([]);
+    if (!signedIn || !prefix || prefix === term) {
+      setSuggestLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    setSuggestLoading(true);
+    const timer = window.setTimeout(() => {
+      searchService.suggest(prefix, 10, signal)
+        .then(result => {
+          if (!signal.aborted) setSuggestions(result.items);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!signal.aborted) setSuggestLoading(false);
+        });
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [q, term, signedIn]);
+
+  const submit = (value: string) => {
+    const keyword = value.trim();
+    if (!keyword) return;
+    if (keyword === term) {
+      setQ(keyword);
+      setRequest({});
+    } else {
+      onSubmit(keyword);
     }
   };
+
+  const returnAfterLogin = q.trim() ? `/search?${new URLSearchParams({ q: q.trim() })}` : "/search";
+  let subtitle: string | undefined = "请输入关键词后搜索";
+  if (!signedIn) subtitle = undefined;
+  else if (loading) subtitle = "加载中…";
+  else if (error) subtitle = error;
+  else if (items.length > 0) subtitle = `已显示 ${items.length} 条`;
+  else if (term) subtitle = "未找到匹配的知文";
 
   return (
     <AppLayout
       header={
         <MainHeader
           headline="搜索你想学习的知识"
-          subtitle="从提示词或你的历史记录开始探索，连接灵感与成长"
+          subtitle="输入关键词，查找相关知文"
           rightSlot={<AuthStatus />}
         >
           <SearchBar
             placeholder="搜索你想学习的知识..."
             value={q}
-            suggestions={suggestions}
+            suggestions={signedIn && q.trim() !== term ? suggestions : undefined}
             suggestLoading={suggestLoading}
-            onSuggestionClick={(s) => {
-              executeSearch(s);
-            }}
-            onChange={(val) => {
-              setQ(val);
-              // 前缀联想：300ms 防抖
-              if (debounceRef.current) window.clearTimeout(debounceRef.current);
-              debounceRef.current = window.setTimeout(async () => {
-                if (!val.trim()) { setSuggestions([]); return; }
-                try {
-                  setSuggestLoading(true);
-                  const resp = await searchService.suggest(val.trim(), 10);
-                  setSuggestions(resp.items ?? []);
-                } catch {
-                  setSuggestions([]);
-                } finally {
-                  setSuggestLoading(false);
-                }
-              }, 300);
-            }}
-            onSubmit={() => executeSearch(q)}
+            onSuggestionClick={submit}
+            onChange={setQ}
+            onSubmit={() => submit(q)}
           />
         </MainHeader>
       }
     >
       <>
-        {showLoginHint && !user ? (
+        {!signedIn && (
           <div className={styles.loginHint}>
-            当前为未登录状态，登录后可获得更完整的推荐与学习记录。
+            搜索知文需要登录。
+            <Link to="/login" state={{ from: returnAfterLogin }}>前往登录</Link>
           </div>
-        ) : null}
-        <SectionHeader title="搜索结果" subtitle={loading ? "加载中…" : items.length ? `共 ${items.length} 条（可能有更多）` : "请输入关键词后搜索"} />
+        )}
+        <SectionHeader title="搜索结果" subtitle={subtitle} />
         <div className={feedStyles.masonry}>
           {items.map(item => (
             <div key={item.id} className={feedStyles.masonryItem}>
@@ -117,26 +162,16 @@ const SearchPage = () => {
             </div>
           ))}
         </div>
-        {hasMore ? (
+        {(nextAfter || error) && (
           <button
             className={styles.loadMoreBtn}
             type="button"
-            onClick={async () => {
-              if (!q.trim() || !after) return;
-              setLoading(true);
-              try {
-                const resp = await searchService.query({ q: q.trim(), size, tags: tags.trim() || undefined, after });
-                setItems(prev => [...prev, ...(resp.items ?? [])]);
-                setAfter(resp.nextAfter ?? null);
-                setHasMore(!!resp.hasMore);
-              } catch {
-                // 保持已有数据
-              } finally {
-                setLoading(false);
-              }
-            }}
-          >加载更多</button>
-        ) : null}
+            disabled={loading}
+            onClick={() => setRequest(error ? { ...request } : { after: nextAfter ?? undefined })}
+          >
+            {error ? "重试" : "加载更多"}
+          </button>
+        )}
       </>
     </AppLayout>
   );

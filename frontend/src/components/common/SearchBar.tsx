@@ -13,9 +13,10 @@ type SearchBarProps = {
   onSuggestionClick?: (value: string) => void;
 };
 
-const SearchBar = ({ placeholder, value, onChange, onSubmit, buttonLabel = "搜索", suggestions = [], suggestLoading = false, onSuggestionClick }: SearchBarProps) => {
+const SearchBar = ({ placeholder, value, onChange, onSubmit, buttonLabel = "搜索", suggestions, suggestLoading = false, onSuggestionClick }: SearchBarProps) => {
   const [focused, setFocused] = useState(false);
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
+    setFocused(true);
     onChange(event.target.value);
   };
 
@@ -31,6 +32,7 @@ const SearchBar = ({ placeholder, value, onChange, onSubmit, buttonLabel = "搜�
         onBlur={() => setTimeout(() => setFocused(false), 120)}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
+            setFocused(false);
             onSubmit?.();
           }
         }}
@@ -39,7 +41,7 @@ const SearchBar = ({ placeholder, value, onChange, onSubmit, buttonLabel = "搜�
         {buttonLabel}
       </button>
 
-      {focused && (value?.trim()?.length ?? 0) > 0 && (
+      {focused && suggestions && value.trim() && (
         <div className={styles.dropdown}>
           {suggestLoading ? (
             <div className={styles.dropdownEmpty}>加载中…</div>
@@ -48,7 +50,10 @@ const SearchBar = ({ placeholder, value, onChange, onSubmit, buttonLabel = "搜�
               <div
                 key={s}
                 className={styles.dropdownItem}
-                onMouseDown={() => onSuggestionClick?.(s)}
+                onMouseDown={() => {
+                  setFocused(false);
+                  onSuggestionClick?.(s);
+                }}
               >
                 {s}
               </div>

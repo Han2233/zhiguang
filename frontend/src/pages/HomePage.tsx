@@ -4,26 +4,15 @@ import MainHeader from "@/components/layout/MainHeader";
 import CourseCard from "@/components/cards/CourseCard";
 import LikeFavBar from "@/components/common/LikeFavBar";
 import { knowpostService } from "@/services/knowpostService";
+import type { FeedItem } from "@/types/knowpost";
 import AuthStatus from "@/features/auth/AuthStatus";
 import styles from "./HomePage.module.css";
 
 const HomePage = () => {
-  const [items, setItems] = useState<Array<{
-    id: string;
-    title: string;
-    description: string;
-    coverImage?: string;
-    tags: string[];
-    tagJson?: string;
-    authorAvatar?: string;
-    authorAvator?: string;
-    authorNickname: string;
-    likeCount?: number;
-    favoriteCount?: number;
-    liked?: boolean;
-    faved?: boolean;
-  }>>([]);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [items, setItems] = useState<FeedItem[]>([]);
+  const [request, setRequest] = useState({ page: 1 });
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -32,9 +21,14 @@ const HomePage = () => {
       setLoading(true);
       setError(null);
       try {
-        const resp = await knowpostService.feed(1, 20);
+        const resp = await knowpostService.feed(request.page, 20);
         if (!cancelled) {
-          setItems(resp.items ?? []);
+          setItems(previous => {
+            if (request.page === 1) return resp.items;
+            const seen = new Set(previous.map(item => item.id));
+            return [...previous, ...resp.items.filter(item => !seen.has(item.id))];
+          });
+          setHasMore(resp.hasMore);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : "加载失败";
@@ -47,7 +41,7 @@ const HomePage = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [request]);
 
   return (
     <AppLayout
@@ -76,16 +70,26 @@ const HomePage = () => {
               })()}
               teacher={{ name: item.authorNickname, avatarUrl: item.authorAvatar ?? item.authorAvator }}
               coverImage={item.coverImage}
-                to={`/post/${item.id}`}
+              to={`/post/${item.id}`}
               footerExtra={<LikeFavBar entityId={item.id} compact initialCounts={{ like: item.likeCount ?? 0, fav: item.favoriteCount ?? 0 }} initialState={{ liked: item.liked, faved: item.faved }} />}
             />
           </div>
         ))}
         {loading ? <div className={styles.masonryItem}><div>加载中…</div></div> : null}
-        {!loading && items.length === 0 ? (
+        {!error && !loading && items.length === 0 ? (
           <div className={styles.masonryItem}><div>暂无内容</div></div>
         ) : null}
       </div>
+      {(hasMore || error) && (
+        <button
+          type="button"
+          className="ghost-button"
+          disabled={loading}
+          onClick={() => setRequest({ page: error ? request.page : request.page + 1 })}
+        >
+          {error ? "重试" : "加载更多"}
+        </button>
+      )}
     </AppLayout>
   );
 };

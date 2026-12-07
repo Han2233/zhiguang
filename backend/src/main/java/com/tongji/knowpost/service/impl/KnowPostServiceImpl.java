@@ -15,6 +15,7 @@ import com.tongji.knowpost.api.dto.KnowPostDetailResponse;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.tongji.counter.service.CounterService;
 import com.tongji.storage.config.OssProperties;
+import com.tongji.relation.outbox.OutboxMapper;
 import com.tongji.llm.rag.RagIndexService;
 import com.tongji.cache.hotkey.HotKeyDetector;
 import jakarta.annotation.Resource;
@@ -51,6 +52,7 @@ public class KnowPostServiceImpl implements KnowPostService {
     private static final int DETAIL_LAYOUT_VER = 1;
     private final ConcurrentHashMap<String, Object> singleFlight = new ConcurrentHashMap<>();
     private final RagIndexService ragIndexService;
+    private final OutboxMapper outboxMapper;
 
     // 手动编写构造器，Spring的@Qualifier直接标注在参数上（核心）
     public KnowPostServiceImpl(
@@ -63,7 +65,8 @@ public class KnowPostServiceImpl implements KnowPostService {
             StringRedisTemplate redis,
             @Qualifier("knowPostDetailCache") Cache<String, KnowPostDetailResponse> knowPostDetailCache,
             HotKeyDetector hotKey,
-            RagIndexService ragIndexService) {
+            RagIndexService ragIndexService,
+            OutboxMapper outboxMapper) {
         this.mapper = mapper;
         this.idGen = idGen;
         this.objectMapper = objectMapper;
@@ -74,6 +77,7 @@ public class KnowPostServiceImpl implements KnowPostService {
         this.knowPostDetailCache = knowPostDetailCache; // 带@Qualifier的参数赋值
         this.hotKey = hotKey;
         this.ragIndexService = ragIndexService;
+        this.outboxMapper = outboxMapper;
     }
 
     /**
@@ -94,6 +98,7 @@ public class KnowPostServiceImpl implements KnowPostService {
                 .updateTime(now)
                 .build();
         mapper.insertDraft(post);
+        enqueueSearchUpdate(id, "upsert");
         return id;
     }
 
@@ -121,6 +126,7 @@ public class KnowPostServiceImpl implements KnowPostService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿不存在或无权限");
         }
 
+        enqueueSearchUpdate(id, "upsert");
         invalidateCache(id);
 
         // 触发一次预索引（草稿阶段可能因可见性/状态被跳过）
@@ -159,6 +165,7 @@ public class KnowPostServiceImpl implements KnowPostService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿不存在或无权限");
         }
 
+        enqueueSearchUpdate(id, "upsert");
         invalidateCache(id);
     }
 
@@ -170,8 +177,14 @@ public class KnowPostServiceImpl implements KnowPostService {
         int updated = mapper.publish(id, creatorId);
 
         if (updated == 0) {
+            KnowPost existing = mapper.findById(id);
+            if (existing != null && Long.valueOf(creatorId).equals(existing.getCreatorId())
+                    && "published".equals(existing.getStatus())) {
+                return;
+            }
             throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿不存在或无权限");
         }
+        enqueueSearchUpdate(id, "upsert");
         try {
             userCounterService.incrementPosts(creatorId, 1);
         } catch (Exception ignored) {
@@ -198,6 +211,7 @@ public class KnowPostServiceImpl implements KnowPostService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿不存在或无权限");
         }
 
+        enqueueSearchUpdate(id, "upsert");
         invalidateCache(id);
     }
 
@@ -218,6 +232,7 @@ public class KnowPostServiceImpl implements KnowPostService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿不存在或无权限");
         }
 
+        enqueueSearchUpdate(id, "upsert");
         invalidateCache(id);
     }
 
@@ -233,7 +248,17 @@ public class KnowPostServiceImpl implements KnowPostService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿不存在或无权限");
         }
 
+        enqueueSearchUpdate(id, "delete");
         invalidateCache(id);
+    }
+
+    private void enqueueSearchUpdate(long id, String operation) {
+        String payload = objectMapper.createObjectNode()
+                .put("entity", "knowpost").put("op", operation).put("id", id).toString();
+        int written = outboxMapper.insert(idGen.nextId(), "knowpost", id, "KnowPostChanged", payload);
+        if (written != 1) {
+            throw new IllegalStateException("Could not enqueue search update for post " + id);
+        }
     }
 
     private boolean isValidVisible(String visible) {

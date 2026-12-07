@@ -53,7 +53,11 @@ public class CanalOutboxConsumer {
                     continue;
                 }
 
-                RelationEvent evt = objectMapper.readValue(payloadNode.asText(), RelationEvent.class);
+                JsonNode payload = payloadNode.isTextual() ? objectMapper.readTree(payloadNode.textValue()) : payloadNode;
+                if ("knowpost".equals(payload.path("entity").asText())) {
+                    continue;
+                }
+                RelationEvent evt = objectMapper.treeToValue(payload, RelationEvent.class);
                 processor.process(evt);
             }
             ack.acknowledge();

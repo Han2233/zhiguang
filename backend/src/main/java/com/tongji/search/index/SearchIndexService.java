@@ -2,7 +2,8 @@ package com.tongji.search.index;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch.core.IndexRequest;
-import co.elastic.clients.elasticsearch.core.IndexResponse;
+import co.elastic.clients.elasticsearch.core.GetResponse;
+import co.elastic.clients.elasticsearch._types.OpType;
 import co.elastic.clients.elasticsearch._types.Refresh;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,8 +20,13 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClientException;
+import org.springframework.boot.web.client.RestTemplateBuilder;
 import jakarta.annotation.PostConstruct;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.time.Duration;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
@@ -44,7 +50,10 @@ public class SearchIndexService {
     private final KnowPostMapper knowPostMapper;
     private final CounterService counterService;
     private final ObjectMapper objectMapper;
-    private final RestTemplate http = new RestTemplate();
+    private final RestTemplate http = new RestTemplateBuilder()
+            .setConnectTimeout(Duration.ofSeconds(3))
+            .setReadTimeout(Duration.ofSeconds(5))
+            .build();
 
     /**
      * 启动时若索引为空，进行历史数据回灌（分页）。
@@ -63,7 +72,7 @@ public class SearchIndexService {
                     break;
                 }
                 for (KnowPostFeedRow r : rows) {
-                    upsertKnowPost(r.getId());
+                    syncKnowPost(r.getId());
                 }
                 offset += rows.size();
             }
@@ -73,109 +82,92 @@ public class SearchIndexService {
         }
     }
 
-    /**
-     * upsert 内容文档：写入基础字段、计数与补全。使用 wait_for 刷新以保障“立即可搜”。
-     */
-    public void upsertKnowPost(long id) {
+    /** Apply the committed database state, including for old, duplicate and out-of-order events. */
+    public void syncKnowPost(long id) {
         try {
+            String documentId = String.valueOf(id);
+            // Read the ES revision first: a concurrent delivery cannot overwrite a newer privacy change.
+            GetResponse<Void> previous = es.get(g -> g.index(INDEX).id(documentId).source(src -> src.fetch(false)), Void.class);
             KnowPostDetailRow row = knowPostMapper.findDetailById(id);
-            if (row == null) {
-                log.warn("Index upsert skipped: post {} not found", id);
+            // A new draft has never been public. Publishing is the only transition out of draft before deletion.
+            if (!previous.found() && row != null && "draft".equals(row.getStatus())) {
                 return;
             }
-            Map<String, Object> doc = new HashMap<>();
-            doc.put("content_id", row.getId());
-            doc.put("content_type", row.getType());
-            doc.put("title", row.getTitle());
-            doc.put("description", row.getDescription());
-            doc.put("author_id", row.getCreatorId());
-            doc.put("author_avatar", row.getAuthorAvatar());
-            doc.put("author_nickname", row.getAuthorNickname());
-            doc.put("author_tag_json", row.getAuthorTagJson());
-            if (row.getPublishTime() != null) {
-                doc.put("publish_time", row.getPublishTime().toEpochMilli());
+            Map<String, Object> document = row != null && "published".equals(row.getStatus()) && "public".equals(row.getVisible())
+                    ? publicDocument(row)
+                    : Map.of("content_id", id, "status", "deleted");
+            // A tombstone contains neither searchable content nor the completion field.
+            IndexRequest.Builder<Map<String, Object>> request = new IndexRequest.Builder<Map<String, Object>>()
+                    .index(INDEX).id(documentId).document(document).refresh(Refresh.WaitFor);
+            if (previous.found()) {
+                request.ifSeqNo(previous.seqNo()).ifPrimaryTerm(previous.primaryTerm());
+            } else {
+                request.opType(OpType.Create);
             }
-            doc.put("status", row.getStatus());
-            doc.put("tags", parseStringArray(row.getTags()));
-            doc.put("img_urls", parseStringArray(row.getImgUrls()));
-            if (row.getIsTop() != null) {
-                doc.put("is_top", row.getIsTop());
-            }
-
-            // 正文优先拉取 contentUrl，失败则使用描述
-            String body = fetchContentSafe(row.getContentUrl());
-            if (body == null || body.isBlank()) {
-                body = row.getDescription();
-            }
-            if (body != null) {
-                doc.put("body", truncate(body, 4000));
-            }
-
-            Map<String, Long> counts = counterService.getCounts("knowpost", String.valueOf(id), List.of("like","fav"));
-            doc.put("like_count", counts.getOrDefault("like", 0L));
-            doc.put("favorite_count", counts.getOrDefault("fav", 0L));
-            doc.put("view_count", 0L);
-
-            if (row.getTitle() != null && !row.getTitle().isBlank()) {
-                doc.put("title_suggest", row.getTitle());
-            }
-
-            // 刷新策略：wait_for，保证写入后即刻可检索
-            IndexRequest<Map<String, Object>> req = IndexRequest.of(b -> b
-                    .index(INDEX)
-                    .id(String.valueOf(id))
-                    .document(doc)
-                    .refresh(Refresh.WaitFor)
-            );
-            IndexResponse resp = es.index(req);
-            log.info("Indexed post {} result={} version={}", id, resp.result(), resp.version());
-        } catch (Exception e) {
-            log.error("Index upsert failed for post {}: {}", id, e.getMessage());
+            es.index(request.build());
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not synchronize search index for post " + id, e);
         }
     }
 
-    /**
-     * 软删内容：仅更新 status=deleted，同一文档 ID 覆盖写入。
-     */
-    public void softDeleteKnowPost(long id) {
-        try {
-            Map<String, Object> doc = new HashMap<>();
-            doc.put("content_id", id);
-            doc.put("status", "deleted");
-            IndexRequest<Map<String, Object>> req = IndexRequest.of(b -> b
-                    .index(INDEX)
-                    .id(String.valueOf(id))
-                    .document(doc)
-                    .refresh(Refresh.WaitFor)
-            );
-            es.index(req);
-        } catch (Exception e) {
-            log.error("Index soft delete failed for post {}: {}", id, e.getMessage());
+    private Map<String, Object> publicDocument(KnowPostDetailRow row) {
+        Map<String, Object> doc = new HashMap<>();
+        doc.put("content_id", row.getId());
+        doc.put("content_type", row.getType());
+        doc.put("title", row.getTitle());
+        doc.put("description", row.getDescription());
+        doc.put("author_id", row.getCreatorId());
+        doc.put("author_avatar", row.getAuthorAvatar());
+        doc.put("author_nickname", row.getAuthorNickname());
+        doc.put("author_tag_json", row.getAuthorTagJson());
+        if (row.getPublishTime() != null) {
+            doc.put("publish_time", row.getPublishTime().toEpochMilli());
         }
+        doc.put("status", row.getStatus());
+        doc.put("tags", parseStringArray(row.getTags()));
+        doc.put("img_urls", parseStringArray(row.getImgUrls()));
+        if (row.getIsTop() != null) {
+            doc.put("is_top", row.getIsTop());
+        }
+
+        // 正文缺失或对象存储暂时不可用时，仍可按标题和描述检索。
+        String body = fetchContent(row.getContentUrl());
+        if (body == null || body.isBlank()) {
+            body = row.getDescription();
+        }
+        if (body != null) {
+            doc.put("body", truncate(body, 4000));
+        }
+
+        Map<String, Long> counts = counterService.getCounts("knowpost", String.valueOf(row.getId()), List.of("like","fav"));
+        doc.put("like_count", counts.getOrDefault("like", 0L));
+        doc.put("favorite_count", counts.getOrDefault("fav", 0L));
+        doc.put("view_count", 0L);
+
+        if (row.getTitle() != null && !row.getTitle().isBlank()) {
+            doc.put("title_suggest", row.getTitle());
+        }
+        return doc;
     }
 
-    /**
-     * 安全拉取正文内容：失败返回 null，不中断索引流程。
-     */
-    private String fetchContentSafe(String url) {
+    private String fetchContent(String url) {
         if (url == null || url.isBlank()) {
             return null;
         }
 
+        HttpHeaders headers = new HttpHeaders();
+        headers.setAccept(List.of(MediaType.TEXT_HTML, MediaType.TEXT_PLAIN, MediaType.APPLICATION_JSON));
         try {
-            HttpHeaders headers = new HttpHeaders();
-            headers.setAccept(List.of(MediaType.TEXT_HTML, MediaType.TEXT_PLAIN, MediaType.APPLICATION_JSON));
-            ResponseEntity<byte[]> resp = http.exchange(url, HttpMethod.GET, new HttpEntity<>(headers), byte[].class);
-            byte[] bytes = resp.getBody();
+            ResponseEntity<byte[]> response = http.exchange(url, HttpMethod.GET, new HttpEntity<>(headers), byte[].class);
+            byte[] bytes = response.getBody();
             if (bytes == null || bytes.length == 0) {
                 return null;
             }
-            MediaType contentType = resp.getHeaders().getContentType();
-            Charset headerCharset = (contentType != null) ? contentType.getCharset() : null;
-            Charset metaCharset = sniffHtmlCharset(bytes);
-            Charset charset = pickCharset(bytes, headerCharset, metaCharset);
-            return new String(bytes, charset);
-        } catch (Exception e) {
+            MediaType contentType = response.getHeaders().getContentType();
+            Charset headerCharset = contentType != null ? contentType.getCharset() : null;
+            return new String(bytes, pickCharset(bytes, headerCharset, sniffHtmlCharset(bytes)));
+        } catch (RestClientException | IllegalArgumentException e) {
+            log.debug("Article body is unavailable; indexing its description");
             return null;
         }
     }

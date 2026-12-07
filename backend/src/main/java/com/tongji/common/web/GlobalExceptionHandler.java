@@ -19,7 +19,7 @@ import java.util.Map;
 public class GlobalExceptionHandler {
 
     /**
-     * 业务异常统一返回：HTTP 400。
+     * 业务异常返回稳定的错误码和对应的 HTTP 状态。
      *
      * @param ex 业务异常，包含错误码与消息。
      * @return 响应体：code/message。
@@ -29,7 +29,9 @@ public class GlobalExceptionHandler {
         Map<String, Object> body = new HashMap<>();
         body.put("code", ex.getErrorCode().getCode());
         body.put("message", ex.getMessage());
-        return ResponseEntity.badRequest().body(body);
+        HttpStatus status = ex.getErrorCode() == ErrorCode.SEARCH_UNAVAILABLE
+                ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.BAD_REQUEST;
+        return ResponseEntity.status(status).body(body);
     }
 
     /**

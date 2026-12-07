@@ -1,6 +1,7 @@
 package com.tongji.search.service.impl;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch._types.SortOptions;
 import co.elastic.clients.elasticsearch._types.SortOrder;
@@ -10,14 +11,18 @@ import co.elastic.clients.elasticsearch.core.search.HighlightField;
 import co.elastic.clients.elasticsearch.core.search.Suggestion;
 import co.elastic.clients.util.NamedValue;
 import co.elastic.clients.elasticsearch.core.search.Hit;
+import com.tongji.common.exception.BusinessException;
+import com.tongji.common.exception.ErrorCode;
 import com.tongji.knowpost.api.dto.FeedItemResponse;
 import com.tongji.counter.service.CounterService;
 import com.tongji.search.api.dto.SearchResponse;
 import com.tongji.search.api.dto.SuggestResponse;
 import com.tongji.search.service.SearchService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
@@ -32,6 +37,7 @@ import java.util.stream.Collectors;
  * - 高亮片段合并为 snippet；游标分页使用 search_after
  */
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class SearchServiceImpl implements SearchService {
 
@@ -97,9 +103,11 @@ public class SearchServiceImpl implements SearchService {
                 }
                 return b;
             }, (Class<Map<String, Object>>) (Class<?>) Map.class);
-        } catch (Exception e) {
-            return new SearchResponse(Collections.emptyList(), null, false);
+        } catch (IOException | ElasticsearchException e) {
+            log.warn("Elasticsearch request failed", e);
+            throw new BusinessException(ErrorCode.SEARCH_UNAVAILABLE);
         }
+        requireComplete(resp);
 
         List<FeedItemResponse> items = new ArrayList<>();
         List<Hit<Map<String, Object>>> hits = resp.hits() == null ? Collections.emptyList() : resp.hits().hits();
@@ -167,29 +175,33 @@ public class SearchServiceImpl implements SearchService {
                     .suggest(sug -> sug.suggesters("title_suggest",
                             sc -> sc.prefix(prefix).completion(c -> c.field("title_suggest").size(size)))),
                     (Class<Map<String, Object>>) (Class<?>) Map.class);
-        } catch (Exception e) {
-            return new SuggestResponse(Collections.emptyList());
+        } catch (IOException | ElasticsearchException e) {
+            log.warn("Elasticsearch request failed", e);
+            throw new BusinessException(ErrorCode.SEARCH_UNAVAILABLE);
         }
+        requireComplete(resp);
         List<String> items = new ArrayList<>();
-        try {
-            var sugg = resp.suggest();
-            List<Suggestion<Map<String, Object>>> entry = sugg == null ? null : sugg.get("title_suggest");
-            if (entry != null) {
-                for (var s : entry) {
-                    var comp = s.completion();
-                    if (comp != null && comp.options() != null) {
-                        for (var opt : comp.options()) {
-                            String text = opt.text();
-                            if (text != null && !text.isBlank()) {
-                                items.add(text);
-                            }
+        List<Suggestion<Map<String, Object>>> suggestions = resp.suggest().get("title_suggest");
+        if (suggestions != null) {
+            for (var suggestion : suggestions) {
+                if (suggestion.isCompletion()) {
+                    for (var option : suggestion.completion().options()) {
+                        if (!option.text().isBlank()) {
+                            items.add(option.text());
                         }
                     }
                 }
             }
-        } catch (Exception ignored) {
         }
         return new SuggestResponse(items);
+    }
+
+    private void requireComplete(co.elastic.clients.elasticsearch.core.SearchResponse<?> response) {
+        if (response.timedOut() || response.shards().failed().intValue() > 0) {
+            log.warn("Elasticsearch returned incomplete results: timedOut={}, failedShards={}",
+                    response.timedOut(), response.shards().failed());
+            throw new BusinessException(ErrorCode.SEARCH_UNAVAILABLE);
+        }
     }
 
     /**

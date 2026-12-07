@@ -41,28 +41,21 @@ public class CanalOutboxConsumerSearch {
                     continue;
                 }
 
-                JsonNode payload = objectMapper.readTree(payloadNode.asText());
-                String entity = text(payload.get("entity"));
-                String op = text(payload.get("op"));
+                JsonNode payload = payloadNode.isTextual() ? objectMapper.readTree(payloadNode.textValue()) : payloadNode;
+                String entity = payload.path("entity").asText();
                 Long id = asLong(payload.get("id"));
                 if (!"knowpost".equals(entity) || id == null) {
                     continue;
                 }
 
-                // 软删与 upsert，均覆盖写入同一文档 ID，保证幂等
-                if ("delete".equalsIgnoreCase(op)) {
-                    indexService.softDeleteKnowPost(id);
-                } else {
-                    indexService.upsertKnowPost(id);
-                }
+                // A delayed delete or a replay must reflect the current publication and visibility.
+                indexService.syncKnowPost(id);
             }
             // 提交位点，确保“已处理”的语义
             ack.acknowledge();
-        } catch (Exception ignored) {}
-    }
-
-    private String text(JsonNode n) {
-        return n == null ? null : n.asText();
+        } catch (Exception e) {
+            throw new IllegalStateException("Search outbox delivery failed", e);
+        }
     }
 
     private Long asLong(JsonNode n) {
