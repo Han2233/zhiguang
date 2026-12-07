@@ -60,9 +60,8 @@ export const knowpostService = {
   ,
 
   // 获取首页 Feed 列表（公开内容）
-  feed: (page = 1, size = 20) =>
-    apiFetch<FeedResponse>(`${KNOWPOST_PREFIX}/feed?page=${page}&size=${size}`)
-  ,
+  feed: (page = 1, size = 20, signal?: AbortSignal) =>
+    apiFetch<FeedResponse>(`${KNOWPOST_PREFIX}/feed?page=${page}&size=${size}`, { signal }),
 
   // 获取我的知文（需鉴权）
   mine: (page = 1, size = 20, accessToken: string) =>

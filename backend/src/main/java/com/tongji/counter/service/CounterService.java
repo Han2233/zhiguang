@@ -33,6 +33,12 @@ public interface CounterService {
 
     Map<String, Map<String, Long>> getCountsBatch(String entityType, List<String> entityIds, List<String> metrics);
 
+    record ViewerActions(boolean liked, boolean faved) {
+        public static final ViewerActions NONE = new ViewerActions(false, false);
+    }
+
+    Map<String, ViewerActions> getViewerActionsBatch(String entityType, List<String> entityIds, Long userId);
+
     /**
      * 判断是否点赞/收藏（位图）。
      */

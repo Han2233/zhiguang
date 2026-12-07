@@ -17,19 +17,6 @@ import java.time.Duration;
 @Configuration
 public class CacheConfig {
     /**
-     * 公共信息流（广场/推荐）分页缓存。
-     *
-     * <p>键通常由分页游标、页大小、过滤条件等组合而成；值为一页的 {@link FeedPageResponse}。</p>
-     */
-    @Bean("feedPublicCache")
-    public Cache<String, FeedPageResponse> feedPublicCache(CacheProperties props) {
-        return Caffeine.newBuilder()
-                .maximumSize(props.getL2().getPublicCfg().getMaxSize())
-                .expireAfterWrite(Duration.ofSeconds(props.getL2().getPublicCfg().getTtlSeconds()))
-                .build();
-    }
-
-    /**
      * 我的信息流（个人主页/我的发布等）分页缓存。
      *
      * <p>键通常包含用户标识与分页参数；TTL 与容量由配置项控制。</p>

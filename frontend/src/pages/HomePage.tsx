@@ -6,9 +6,12 @@ import LikeFavBar from "@/components/common/LikeFavBar";
 import { knowpostService } from "@/services/knowpostService";
 import type { FeedItem } from "@/types/knowpost";
 import AuthStatus from "@/features/auth/AuthStatus";
+import { useAuth } from "@/context/AuthContext";
 import styles from "./HomePage.module.css";
 
-const HomePage = () => {
+const FEED_TIMEOUT_MS = 45_000;
+
+const HomeFeed = () => {
   const [items, setItems] = useState<FeedItem[]>([]);
   const [request, setRequest] = useState({ page: 1 });
   const [hasMore, setHasMore] = useState(false);
@@ -16,30 +19,39 @@ const HomePage = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    setError(null);
+    const timeout = window.setTimeout(() => {
+      controller.abort();
+      setError("等待文章列表超时，请重试。");
+      setLoading(false);
+    }, FEED_TIMEOUT_MS);
+
     const run = async () => {
-      setLoading(true);
-      setError(null);
+      if (signal.aborted) return;
       try {
-        const resp = await knowpostService.feed(request.page, 20);
-        if (!cancelled) {
-          setItems(previous => {
-            if (request.page === 1) return resp.items;
-            const seen = new Set(previous.map(item => item.id));
-            return [...previous, ...resp.items.filter(item => !seen.has(item.id))];
-          });
-          setHasMore(resp.hasMore);
-        }
+        const resp = await knowpostService.feed(request.page, 20, signal);
+        if (signal.aborted) return;
+        setItems(previous => {
+          if (request.page === 1) return resp.items;
+          const seen = new Set(previous.map(item => item.id));
+          return [...previous, ...resp.items.filter(item => !seen.has(item.id))];
+        });
+        setHasMore(resp.hasMore);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "加载失败";
-        if (!cancelled) setError(msg);
+        if (!signal.aborted) setError(err instanceof Error ? err.message : "加载文章列表失败，请重试。");
       } finally {
-        if (!cancelled) setLoading(false);
+        window.clearTimeout(timeout);
+        if (!signal.aborted) setLoading(false);
       }
     };
-    run();
+    // StrictMode 会立即清理第一次挂载，让它在向服务器发请求前退出。
+    queueMicrotask(run);
     return () => {
-      cancelled = true;
+      window.clearTimeout(timeout);
+      controller.abort();
     };
   }, [request]);
 
@@ -52,7 +64,7 @@ const HomePage = () => {
         />
       }
     >
-      {error ? <div>{error}</div> : null}
+      {error ? <div role="alert">{error}</div> : null}
       <div className={styles.masonry}>
         {items.map(item => (
           <div key={item.id} className={styles.masonryItem}>
@@ -92,6 +104,11 @@ const HomePage = () => {
       )}
     </AppLayout>
   );
+};
+
+const HomePage = () => {
+  const { user } = useAuth();
+  return <HomeFeed key={user?.id ?? "guest"} />;
 };
 
 export default HomePage;

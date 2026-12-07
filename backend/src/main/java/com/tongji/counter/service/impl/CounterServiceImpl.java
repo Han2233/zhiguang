@@ -7,7 +7,10 @@ import com.tongji.counter.service.CounterService;
 import com.tongji.counter.event.CounterEvent;
 import com.tongji.counter.event.CounterEventProducer;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.connection.ReturnType;
+import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
@@ -235,60 +238,108 @@ public class CounterServiceImpl implements CounterService {
         return result;
     }
 
-    /**
-     * 批量获取实体计数（管道批量 GET 降低 RTT）。
-     * 缺失或结构异常（长度不符）时按零返回，保证接口稳定。
-     * 
-     * @param entityType 实体类型
-     * @param entityIds  实体ID列表
-     * @param metrics    指标名列表
-     * @return 每个实体的指标计数映射
-     */
+    /** Read binary snapshots without passing them through a UTF-8 string serializer. */
     @Override
-    public Map<String, Map<String, Long>> getCountsBatch(String entityType, List<String> entityIds,
-            List<String> metrics) {
-        Map<String, Map<String, Long>> out = new LinkedHashMap<>();
+    public Map<String, Map<String, Long>> getCountsBatch(String entityType, List<String> entityIds, List<String> metrics) {
+        Map<String, Map<String, Long>> counts = new LinkedHashMap<>();
         if (entityIds == null || entityIds.isEmpty() || metrics == null || metrics.isEmpty()) {
-            return out;
+            return counts;
         }
-
-        List<String> keys = new ArrayList<>(entityIds.size());
-        for (String eid : entityIds) {
-            keys.add(CounterKeys.sdsKey(entityType, eid));
+        byte[][] keys = entityIds.stream()
+                .map(id -> CounterKeys.sdsKey(entityType, id).getBytes(StandardCharsets.UTF_8))
+                .toArray(byte[][]::new);
+        List<byte[]> snapshots = redis.execute((RedisCallback<List<byte[]>>) c -> c.stringCommands().mGet(keys));
+        Set<String> missing = new HashSet<>();
+        for (int i = 0; i < entityIds.size(); i++) {
+            String id = entityIds.get(i);
+            byte[] snapshot = snapshots.get(i);
+            boolean valid = snapshot != null && snapshot.length == CounterSchema.SCHEMA_LEN * CounterSchema.FIELD_SIZE;
+            Map<String, Long> values = new LinkedHashMap<>();
+            counts.put(id, values);
+            if (!valid) {
+                missing.add(id);
+            }
+            for (String metric : metrics) {
+                Integer index = CounterSchema.NAME_TO_IDX.get(metric);
+                if (index != null) {
+                    values.put(metric, valid ? readInt32BE(snapshot, index * CounterSchema.FIELD_SIZE) : 0L);
+                }
+            }
         }
+        if (!missing.isEmpty()) {
+            countMissingBitmaps(entityType, missing, metrics, counts);
+        }
+        return counts;
+    }
 
-        // 管道批量 GET：将多个 SDS 读取合并到一次往返
-        List<Object> raws = redis.executePipelined((RedisCallback<Object>) connection -> {
-            for (String k : keys) {
-                connection.stringCommands().get(k.getBytes(StandardCharsets.UTF_8));
+    private record Shard(String id, String metric) {}
+
+    /** One cursor for all missing posts, including posts that have never received any actions. */
+    private void countMissingBitmaps(String entityType, Set<String> missing, List<String> metrics,
+                                      Map<String, Map<String, Long>> counts) {
+        Map<String, Shard> shards = new LinkedHashMap<>(); // SCAN can return the same key twice.
+        ScanOptions options = ScanOptions.scanOptions().match("bm:*:" + entityType + ":*").count(2048).build();
+        try (Cursor<String> cursor = redis.scan(options)) {
+            cursor.forEachRemaining(key -> {
+                for (String metric : metrics) {
+                    String prefix = "bm:" + metric + ":" + entityType + ":";
+                    int end = key.lastIndexOf(':');
+                    if (CounterSchema.SUPPORTED_METRICS.contains(metric) && key.startsWith(prefix) && end > prefix.length()) {
+                        String id = key.substring(prefix.length(), end);
+                        if (missing.contains(id)) {
+                            shards.put(key, new Shard(id, metric));
+                        }
+                    }
+                }
+            });
+        }
+        if (shards.isEmpty()) {
+            return;
+        }
+        List<Object> values = redis.executePipelined((RedisCallback<Object>) connection -> {
+            for (String key : shards.keySet()) {
+                connection.stringCommands().bitCount(key.getBytes(StandardCharsets.UTF_8));
             }
             return null;
         });
-
-        int expectedLen = CounterSchema.SCHEMA_LEN * CounterSchema.FIELD_SIZE;
-        for (int i = 0; i < entityIds.size(); i++) {
-            String eid = entityIds.get(i);
-            Object rawObj = i < raws.size() ? raws.get(i) : null;
-            byte[] raw = (rawObj instanceof byte[]) ? (byte[]) rawObj : null;
-
-            Map<String, Long> m = new LinkedHashMap<>();
-            if (raw != null && raw.length == expectedLen) {
-                for (String name : metrics) {
-                    Integer idx = CounterSchema.NAME_TO_IDX.get(name);
-                    if (idx == null)
-                        continue;
-                    int off = idx * CounterSchema.FIELD_SIZE;
-                    long val = readInt32BE(raw, off);
-                    m.put(name, val);
-                }
-            } else {
-                for (String name : metrics) {
-                    m.put(name, 0L); // 缺失或异常结构时补零，避免接口失败与重建风暴
-                }
-            }
-            out.put(eid, m);
+        int i = 0;
+        for (Shard shard : shards.values()) {
+            long value = ((Number) values.get(i++)).longValue();
+            counts.get(shard.id()).merge(shard.metric(), value, Long::sum);
         }
-        return out;
+    }
+
+    private static final byte[] VIEWER_FLAGS_LUA = """
+            local flags = {}
+            for i, key in ipairs(KEYS) do
+                flags[i] = redis.call('GETBIT', key, ARGV[1])
+            end
+            return flags
+            """.getBytes(StandardCharsets.US_ASCII);
+
+    @Override
+    public Map<String, ViewerActions> getViewerActionsBatch(String entityType, List<String> entityIds, Long userId) {
+        if (userId == null || entityIds.isEmpty()) {
+            return Map.of();
+        }
+        long chunk = BitmapShard.chunkOf(userId);
+        long bit = BitmapShard.bitOf(userId);
+        // The application uses a standalone Redis. Read all flags on its shared connection.
+        byte[][] keysAndBit = new byte[entityIds.size() * 2 + 1][];
+        int numKeys = keysAndBit.length - 1;
+        for (int i = 0; i < entityIds.size(); i++) {
+            String id = entityIds.get(i);
+            keysAndBit[2 * i] = CounterKeys.bitmapKey("like", entityType, id, chunk).getBytes(StandardCharsets.UTF_8);
+            keysAndBit[2 * i + 1] = CounterKeys.bitmapKey("fav", entityType, id, chunk).getBytes(StandardCharsets.UTF_8);
+        }
+        keysAndBit[numKeys] = Long.toString(bit).getBytes(StandardCharsets.US_ASCII);
+        List<Long> bits = redis.execute((RedisCallback<List<Long>>) connection ->
+                connection.scriptingCommands().eval(VIEWER_FLAGS_LUA, ReturnType.MULTI, numKeys, keysAndBit));
+        Map<String, ViewerActions> actions = new LinkedHashMap<>();
+        for (int i = 0; i < entityIds.size(); i++) {
+            actions.put(entityIds.get(i), new ViewerActions(bits.get(2 * i) == 1L, bits.get(2 * i + 1) == 1L));
+        }
+        return actions;
     }
 
     /**
