@@ -6,4 +6,6 @@
 
 前端在 frontend 目录运行 npm ci 和 npm run build。原有业务说明与接口文档保存在各模块目录。
 
+社区 AI 的下一阶段设计见[《知光社区助手方案》](docs/ai-community/README.md)，涵盖搜索总结、文章伴读、评论区 @知光 和按原文核对答案。
+
 已有数据库升级此修复时，先执行 backend/db/schema.sql 中新增的 relation_projection_lock 建表语句。消费账号需要该表的 SELECT、INSERT、UPDATE 权限。投递重试会按关系查询校准粉丝缓存和两边计数；部署时请保持数据库与 Redis 可达。
