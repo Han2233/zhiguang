@@ -1,0 +1,6 @@
+__pycache__/
+accounts.json
+state.json
+interactions.json
+.seed.lock
+*.sql.gz

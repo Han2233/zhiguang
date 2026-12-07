@@ -1,0 +1,137 @@
+[
+  {
+    "slug": "mdn-managed-caches",
+    "author": "lin",
+    "title": "HTTP 托管缓存由谁控制",
+    "summary": "从反向代理、CDN 到服务工作线程，认识托管缓存的管理方式。",
+    "tags": [
+      "HTTP",
+      "缓存",
+      "CDN"
+    ],
+    "body": "托管缓存由服务开发人员明确部署，以降低源服务器负载并有效地交付内容。示例包括反向代理、CDN 和 service worker 与缓存 API 的组合。\n\n托管缓存的特性因部署的产品而异。在大多数情况下，你可以通过 `Cache-Control` 标头和你自己的配置文件或仪表板来控制缓存的行为。\n\n例如，HTTP 缓存规范本质上没有定义显式删除缓存的方法——但是使用托管缓存，可以通过仪表板操作、API 调用、重新启动等实时删除已经存储的响应。这允许更主动的缓存策略。\n\n也可以忽略标准 HTTP 缓存规范协议以支持显式操作。例如，可以指定以下内容以选择退出私有缓存或代理缓存，同时使用你自己的策略仅在托管缓存中进行缓存。\n\n`Cache-Control: no-store`\n\n---\n\n原文作者：Mozilla 贡献者。来源：[《HTTP 缓存》](https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Guides/Caching)。许可：[CC BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/)，本节选沿用相同许可。整理说明：节选连续正文；保留原文措辞，调整为 Markdown，省略插图、内文链接和未节选部分。",
+    "sourceUrl": "https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Guides/Caching",
+    "license": "CC BY-SA 2.5",
+    "attribution": "Mozilla 贡献者，《HTTP 缓存》（MDN Web 文档）"
+  },
+  {
+    "slug": "mdn-optimistic-locking",
+    "author": "he",
+    "title": "条件式请求怎样避免更新丢失",
+    "summary": "同时修改同一份资源时，读懂版本标识、条件请求和失败后的处理。",
+    "tags": [
+      "HTTP",
+      "乐观锁",
+      "并发"
+    ],
+    "body": "不幸的是，当把并发情况考虑在内的时候，事情变得有些不那么确定。当一个客户端在本地修改它新获得的资源副本的时候，另外一个客户端同样可以获取一份资源副本并进行同样的操作。接下来要发生的事情就不那么顺利了：当二者提交回服务器的时候，前一个客户端作出的修改会被第二个客户端的推送所覆盖，因为第二个客户端对于第一个客户端做出的修改一无所知。最终的结果则取决于获胜的一方，但是该结果不会通知给另一方。哪一个客户端作出的修改将会被保存下来，会由于它们提交的速度而有所不同；提交的速度则依赖于客户端及服务器端的性能，甚至是使用客户端进行编辑的人的表现。每一次的胜出者都会有所不同。这种情况被称作*竞态条件*，会导致难以捉摸的情况的发生，并且难以探测和除错：\n\n不存在解决这一问题而不打扰双方某一方的办法。然而，更新丢失问题以及竞态条件是需要避免的。我们希望获得可预测的结果，并且希望在更新操作被拒绝的时候客户端可以得到反馈。\n\n条件式请求可以被用在**乐观锁算法**（大多数 wiki 系统和版本管理系统采用的是该算法）的实现上。其思路是，允许所有的客户端获得资源的副本，然后在本地进行编辑，通过只允许第一个客户端成功提交的方式来控制并发操作。其余的基于现今已过期版本的更新操作都会被拒绝：\n\n这种方式的实现需要用到 If-Match 或 If-Unmodified-Since 首部。假如实体标签与源头文件的实体标签不一致，或者源头文件在被获取副本之后经过了修改，那么此次变更请求就会被拒绝，收到 412 Precondition Failed 的错误提示。之后就需要依靠客户端来处理该错误了：或者通知用户重新开始（基于最新的版本），或者是给用户展示两个版本之间的**差异**，辅助他们决定要保留哪些变更。\n\n---\n\n原文作者：Mozilla 贡献者。来源：[《HTTP 条件请求》](https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Guides/Conditional_requests)。许可：[CC BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/)，本节选沿用相同许可。整理说明：节选连续正文；保留原文措辞，调整为 Markdown，省略插图、内文链接和未节选部分。",
+    "sourceUrl": "https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Guides/Conditional_requests",
+    "license": "CC BY-SA 2.5",
+    "attribution": "Mozilla 贡献者，《HTTP 条件请求》（MDN Web 文档）"
+  },
+  {
+    "slug": "mdn-http-user-agents",
+    "author": "lin",
+    "title": "浏览器怎样代表用户获取网页",
+    "summary": "一次页面导航会引出多次请求，浏览器也会按需更新已经展示的内容。",
+    "tags": [
+      "HTTP",
+      "浏览器",
+      "网络请求"
+    ],
+    "body": "*用户代理*是任何能够代表用户行为的工具。这类工具以浏览器为主，不过，它也可能是工程师和 Web 开发人员调试应用所使用的那些程序。\n\n浏览器**总是**首先发起请求的那个实体，永远不会是服务端（不过，后来已经加入了一些机制，能够模拟出由服务端发起的消息）。\n\n为了展现一个网页，浏览器需要发送最初的请求来获取描述这个页面的 HTML 文档。接着，解析文档，并发送数个其他请求，相应地获取可执行脚本、展示用的布局信息（CSS）以及其他页面内的子资源（一般是图片和视频等）。然后，Web 浏览器将这些资源整合到一起，展现出一个完整的文档，即网页。在之后的阶段，浏览器中执行的脚本可以获取更多资源，并且浏览器会相应地更新网页。\n\n网页是超文本文档。这意味着有一部分展示的内容会是链接——可以通过激活（通常是点击鼠标）来获取一个新的网页——用户可以通过这些链接指示用户代理并进行 Web 浏览。浏览器会将收到的指示转换成 HTTP 请求，并进一步解析 HTTP 响应，向用户提供清晰的响应。\n\n---\n\n原文作者：Mozilla 贡献者。来源：[《HTTP 概述》](https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Guides/Overview)。许可：[CC BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/)，本节选沿用相同许可。整理说明：节选连续正文；保留原文措辞，调整为 Markdown，省略插图、内文链接和未节选部分。",
+    "sourceUrl": "https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Guides/Overview",
+    "license": "CC BY-SA 2.5",
+    "attribution": "Mozilla 贡献者，《HTTP 概述》（MDN Web 文档）"
+  },
+  {
+    "slug": "mdn-fetch-http-errors",
+    "author": "zhou",
+    "title": "使用 Fetch 时，404 走哪条分支",
+    "summary": "了解 fetch 的请求、响应和错误状态，并留意携带凭据的默认行为。",
+    "tags": [
+      "Fetch",
+      "前端",
+      "HTTP"
+    ],
+    "body": "Fetch API 提供了一个 JavaScript 接口，用于访问和操纵 HTTP 管道的一些具体部分，例如请求和响应。它还提供了一个全局 `fetch()` 方法，该方法提供了一种简单，合理的方式来跨网络异步获取资源。\n\n这种功能以前是使用 `XMLHttpRequest` 实现的。Fetch 提供了一个更理想的替代方案，可以很容易地被其他技术使用，例如 `Service Workers`。Fetch 还提供了专门的逻辑空间来定义其他与 HTTP 相关的概念，例如 CORS 和 HTTP 的扩展。\n\n请注意，`fetch` 规范与 `jQuery.ajax()` 主要有以下的不同：\n\n- 当接收到一个代表错误的 HTTP 状态码时，从 `fetch()` 返回的 Promise **不会被标记为 reject**，即使响应的 HTTP 状态码是 404 或 500。相反，它会将 Promise 状态标记为 resolve（如果响应的 HTTP 状态码不在 200 - 299 的范围内，则设置 resolve 返回值的 `ok` 属性为 false），仅当网络故障时或请求被阻止时，才会标记为 reject。\n- `fetch` **不会发送跨域 cookie**，除非你使用了 *credentials* 的初始化选项。（自 2018 年 8 月以后，默认的 credentials 政策变更为 `same-origin`。Firefox 也在 61.0b13 版本中进行了修改）\n\n---\n\n原文作者：Mozilla 贡献者。来源：[《使用 Fetch》](https://developer.mozilla.org/zh-CN/docs/Web/API/Fetch_API/Using_Fetch)。许可：[CC BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/)，本节选沿用相同许可。整理说明：节选连续正文；保留原文措辞，调整为 Markdown，省略插图、内文链接和未节选部分。",
+    "sourceUrl": "https://developer.mozilla.org/zh-CN/docs/Web/API/Fetch_API/Using_Fetch",
+    "license": "CC BY-SA 2.5",
+    "attribution": "Mozilla 贡献者，《使用 Fetch》（MDN Web 文档）"
+  },
+  {
+    "slug": "mdn-promise-consumers",
+    "author": "mo",
+    "title": "从回调函数理解 Promise",
+    "summary": "用音频文件的例子认识 Promise 表示的结果及回调函数的角色。",
+    "tags": [
+      "JavaScript",
+      "Promise",
+      "异步编程"
+    ],
+    "body": "`Promise` 是一个对象，它代表了一个异步操作的最终完成或者失败。因为大多数人仅仅是使用已创建的 Promise 实例对象，所以本教程将首先说明怎样使用 Promise，再说明如何创建 Promise。\n\n本质上 Promise 是一个函数返回的对象，我们可以在它上面绑定回调函数，这样我们就不需要在一开始把回调函数作为参数传入这个函数了。\n\n假设现在有一个名为 `createAudioFileAsync()` 的函数，它接收一些配置和两个回调函数，然后异步地生成音频文件。一个回调函数在文件成功创建时被调用，另一个则在出现异常时被调用。\n\n---\n\n原文作者：Mozilla 贡献者。来源：[《使用 Promise》](https://developer.mozilla.org/zh-CN/docs/Web/JavaScript/Guide/Using_promises)。许可：[CC BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/)，本节选沿用相同许可。整理说明：节选连续正文；保留原文措辞，调整为 Markdown，省略插图、内文链接和未节选部分。",
+    "sourceUrl": "https://developer.mozilla.org/zh-CN/docs/Web/JavaScript/Guide/Using_promises",
+    "license": "CC BY-SA 2.5",
+    "attribution": "Mozilla 贡献者，《使用 Promise》（MDN Web 文档）"
+  },
+  {
+    "slug": "mdn-flexbox-axes",
+    "author": "zhou",
+    "title": "Flex 布局里的主轴与交叉轴",
+    "summary": "理解一维布局的含义，以及两根轴线与布局方向的关系。",
+    "tags": [
+      "CSS",
+      "Flexbox",
+      "布局"
+    ],
+    "body": "Flexible Box 模型，通常被称为 flexbox，是一种一维的布局模型。它给 flexbox 的子元素之间提供了强大的空间分布和对齐能力。本文给出了 flexbox 的主要特性，更多的细节将在别的文档中探索。\n\n我们说 flexbox 是一种一维的布局，是因为一个 flexbox 一次只能处理一个维度上的元素布局，一行或者一列。作为对比的是另外一个二维布局 CSS Grid Layout，可以同时处理行和列上的布局。\n\n### flexbox 的两根轴线\n\n当使用 flex 布局时，首先想到的是两根轴线 — 主轴和交叉轴。主轴由 `flex-direction` 定义，另一根轴垂直于它。我们使用 flexbox 的所有属性都跟这两根轴线有关，所以有必要在一开始首先理解它。\n\n---\n\n原文作者：Mozilla 贡献者。来源：[《flex 布局的基本概念》](https://developer.mozilla.org/zh-CN/docs/Web/CSS/Guides/Flexible_box_layout/Basic_concepts)。许可：[CC BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/)，本节选沿用相同许可。整理说明：节选连续正文；保留原文措辞，调整为 Markdown，省略插图、内文链接和未节选部分。",
+    "sourceUrl": "https://developer.mozilla.org/zh-CN/docs/Web/CSS/Guides/Flexible_box_layout/Basic_concepts",
+    "license": "CC BY-SA 2.5",
+    "attribution": "Mozilla 贡献者，《flex 布局的基本概念》（MDN Web 文档）"
+  },
+  {
+    "slug": "mdn-grid-tracks",
+    "author": "mo",
+    "title": "CSS 网格怎样定义轨道并摆放网格项",
+    "summary": "从行、列、轨道和网格项的关系开始读懂二维布局。",
+    "tags": [
+      "CSS",
+      "网格布局",
+      "轨道"
+    ],
+    "body": "CSS 网格布局引入了二维网格布局系统，可用于布局页面主要的区域或小型用户界面元素。本文介绍了 CSS 网格布局与 CSS 网格布局规范第 1 版中的新术语。这篇简介中所展示的每种特性，将在本指南的其余部分中详细介绍。\n\n### 什么是网格？\n\n网格是一组相交的水平线和垂直线，它定义了网格的列和行。我们可以将网格元素放置在与这些列和行相关的位置上。CSS 网格布局具有以下特点：\n\n### 固定的位置和弹性的轨道的大小\n\n你可以使用固定的轨道尺寸创建网格，比如使用像素单位。你也可以使用比如百分比或者专门为此目的创建的新单位 `fr` 来创建有弹性尺寸的网格。\n\n### 网格项摆放\n\n你可以使用行号、行名或者标定一个网格区域来精确定位元素。网格同时还使用一种算法来控制未给出明确网格位置的元素。\n\n### 创建额外的轨道来包含内容\n\n可以通过网格布局定义显式网格。网格布局规范非常灵活，可以在需要时添加额外的行和列。包括添加“一个容器能容纳的尽可能多的列”等特性。\n\n---\n\n原文作者：Mozilla 贡献者。来源：[《网格布局的基本概念》](https://developer.mozilla.org/zh-CN/docs/Web/CSS/Guides/Grid_layout/Basic_concepts)。许可：[CC BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/)，本节选沿用相同许可。整理说明：节选连续正文；保留原文措辞，调整为 Markdown，省略插图、内文链接和未节选部分。",
+    "sourceUrl": "https://developer.mozilla.org/zh-CN/docs/Web/CSS/Guides/Grid_layout/Basic_concepts",
+    "license": "CC BY-SA 2.5",
+    "attribution": "Mozilla 贡献者，《网格布局的基本概念》（MDN Web 文档）"
+  },
+  {
+    "slug": "mdn-accessible-web",
+    "author": "qiu",
+    "title": "什么是 Web 无障碍",
+    "summary": "把移动设备、慢速网络和不同用户的访问条件一起纳入网页设计。",
+    "tags": [
+      "无障碍",
+      "Web",
+      "产品设计"
+    ],
+    "body": "无障碍是一种让尽可能多的用户可以使用你的网站的做法。传统上我们认为这只与残疾人士有关，但提升网站的无障碍也可以让其他用户群体受益。比如使用移动设备的人群，那些使用低速网络连接的人群。\n\n你也可以把无障碍看成是同等地对待每一个人，给他们平等的机会，无论他们的能力或所处的环境如何。就像不能让坐轮椅的人可以进入大楼是错误的 (现代公共建筑通常有轮椅坡道或电梯)；不能让视觉有障碍的人士可以浏览我们的网站同样不正确。我们都是不同的，但我们都是人，因此享有同等的人权。\n\n使网站具备无障碍才是正确的做法。它也是一些国家法律的一部分，它打开了一些重要的市场，否则那些市场的用户无法使用你的服务或者购买你的产品。\n\n---\n\n原文作者：Mozilla 贡献者。来源：[《什么是无障碍？》](https://developer.mozilla.org/zh-CN/docs/Learn_web_development/Core/Accessibility/What_is_accessibility)。许可：[CC BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/)，本节选沿用相同许可。整理说明：节选连续正文；保留原文措辞，调整为 Markdown，省略插图、内文链接和未节选部分。",
+    "sourceUrl": "https://developer.mozilla.org/zh-CN/docs/Learn_web_development/Core/Accessibility/What_is_accessibility",
+    "license": "CC BY-SA 2.5",
+    "attribution": "Mozilla 贡献者，《什么是无障碍？》（MDN Web 文档）"
+  },
+  {
+    "slug": "mdn-layout-reflow",
+    "author": "qiu",
+    "title": "浏览器怎样布局和重排页面",
+    "summary": "从渲染树计算尺寸与位置，理解缺少图片尺寸时为什么会出现重排。",
+    "tags": [
+      "浏览器",
+      "布局",
+      "性能"
+    ],
+    "body": "第四步是在渲染树上运行布局以计算每个节点的几何体。*布局*是确定呈现树中所有节点的尺寸和位置，以及确定页面上每个对象的大小和位置的过程。*重排*是后续过程中对页面的任意部分或整个文档的大小和位置的重新计算。\n\n渲染树构建完毕后，浏览器就开始布局。渲染树标识了哪些节点会显示（即使不可见）及其计算样式，但不标识每个节点的尺寸或位置。为了确定每个对象的确切大小和位置，浏览器会从渲染树的根开始遍历。\n\n在网页上，大多数东西都是一个盒子。不同的设备和不同的桌面设置意味着无限数量的不同视区大小。在此阶段，根据视口大小，浏览器将确定屏幕上所有盒子的大小。以视口大小为基础，布局通常从 body 开始，设置所有 body 后代的大小，同时给不知道其尺寸的替换元素（例如图像）提供占位符空间，空间大小以相应元素盒模型的属性为准。\n\n第一次确定每个节点的大小和位置称为*布局*。随后对节点大小和位置的重新计算称为*重排*。在我们的示例中，假设初始布局发生在返回图像之前。由于我们没有声明图像的尺寸，因此一旦知道图像的尺寸，就会出现重排。\n\n---\n\n原文作者：Mozilla 贡献者。来源：[《渲染页面：浏览器的工作原理》](https://developer.mozilla.org/zh-CN/docs/Web/Performance/Guides/How_browsers_work)。许可：[CC BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/)，本节选沿用相同许可。整理说明：节选连续正文；保留原文措辞，调整为 Markdown，省略插图、内文链接和未节选部分。",
+    "sourceUrl": "https://developer.mozilla.org/zh-CN/docs/Web/Performance/Guides/How_browsers_work",
+    "license": "CC BY-SA 2.5",
+    "attribution": "Mozilla 贡献者，《渲染页面：浏览器的工作原理》（MDN Web 文档）"
+  }
+]
