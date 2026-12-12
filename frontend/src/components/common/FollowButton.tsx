@@ -4,7 +4,7 @@ import { useAuth } from "@/context/AuthContext";
 import styles from "./FollowButton.module.css";
 
 type FollowButtonProps = {
-  targetUserId?: number; // 若无则不展示
+  targetUserId?: string | number; // 若无则不展示
   compact?: boolean;
 };
 

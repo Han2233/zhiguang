@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
 import MainHeader from "@/components/layout/MainHeader";
-import SectionHeader from "@/components/common/SectionHeader";
+import fields from "./WritingFields.module.css";
 import TagInput from "@/components/common/TagInput";
-import AuthStatus from "@/features/auth/AuthStatus";
 import { useAuth } from "@/context/AuthContext";
 import { profileService } from "@/services/profileService";
 import { authService } from "@/services/authService";
@@ -155,53 +154,40 @@ const EditProfilePage = () => {
       header={
         <MainHeader
           headline="编辑个人资料"
-          subtitle="完善信息，帮助同学们更快认识你"
-          rightSlot={<AuthStatus />}
         />
       }
     >
       <form className={styles.pageCard} onSubmit={onSubmit}>
-        <SectionHeader
-          title="基本信息"
-          subtitle="头像、昵称、联系方式等"
-          actions={<>
-            <button type="button" className="ghost-button" onClick={() => navigate("/profile")}>返回</button>
-            <button type="submit" className="ghost-button" disabled={isSaving}>{isSaving ? "保存中..." : "保存修改"}</button>
-          </>}
-        />
-
         <div className={styles.grid}>
           <div className={styles.avatarPanel}>
-            <div className={styles.avatarPreview} onClick={onAvatarClick} role="button" aria-label="点击上传头像" tabIndex={0}>
-              {avatarUrl ? (
-                <img src={avatarUrl} alt="avatar" className={styles.avatarImg} />
-              ) : (
-                <span>{avatarInitial}</span>
-              )}
-            </div>
-            {/* 隐藏的文件输入，由点击头像触发 */}
-            <input ref={fileInputRef} id="avatar" type="file" accept="image/*" onChange={onAvatarFileChange} style={{ display: "none" }} />
-            {uploading ? <span style={{ color: "var(--color-text-muted)" }}>上传中...</span> : null}
+            <span className={fields.label}>头像</span>
+            <button type="button" className={styles.avatarButton} onClick={onAvatarClick}>
+              <span className={styles.avatarPreview}>
+                {avatarUrl ? <img src={avatarUrl} alt="" className={styles.avatarImg} /> : avatarInitial}
+              </span>
+              <span>{uploading ? "上传中…" : "更换头像"}</span>
+            </button>
+            <input ref={fileInputRef} id="avatar" type="file" accept="image/*" onChange={onAvatarFileChange} hidden />
           </div>
 
           <div className={styles.fieldGroup}>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="nickname">昵称</label>
-              <input id="nickname" className={styles.input} value={nickname} onChange={e => setNickname(e.target.value)} placeholder="填写你的昵称" />
+            <div className={fields.field}>
+              <label className={fields.label} htmlFor="nickname">昵称</label>
+              <input id="nickname" className={fields.input} value={nickname} onChange={e => setNickname(e.target.value)} placeholder="填写你的昵称" />
             </div>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="phone">手机</label>
-              <input id="phone" className={styles.input} value={phone} onChange={e => setPhone(e.target.value)} placeholder="绑定手机号方便联系" />
+            <div className={fields.field}>
+              <label className={fields.label} htmlFor="phone">手机</label>
+              <input id="phone" className={fields.input} value={phone} onChange={e => setPhone(e.target.value)} placeholder="填写手机号" />
             </div>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="zgId">知光 ID</label>
-              <input id="zgId" className={styles.input} value={zgId} onChange={e => setZgId(e.target.value)} placeholder="用于个性化主页地址" />
+            <div className={fields.field}>
+              <label className={fields.label} htmlFor="zgId">知光 ID</label>
+              <input id="zgId" className={fields.input} value={zgId} onChange={e => setZgId(e.target.value)} placeholder="填写知光 ID" />
             </div>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="gender">性别</label>
+            <div className={fields.field}>
+              <label className={fields.label} htmlFor="gender">性别</label>
               <input
                 id="gender"
-                className={styles.input}
+                className={fields.input}
                 value={genderText}
                 onChange={e => {
                   const val = e.target.value.trim();
@@ -216,27 +202,31 @@ const EditProfilePage = () => {
               />
               {genderError ? <span className={styles.errorMessage}>{genderError}</span> : null}
             </div>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="birthday">生日</label>
-              <input id="birthday" className={styles.input} type="date" value={birthday} onChange={e => setBirthday(e.target.value)} />
+            <div className={fields.field}>
+              <label className={fields.label} htmlFor="birthday">生日</label>
+              <input id="birthday" className={fields.input} type="date" value={birthday} onChange={e => setBirthday(e.target.value)} />
             </div>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="school">学校/机构</label>
-              <input id="school" className={styles.input} value={school} onChange={e => setSchool(e.target.value)} placeholder="填写你的所在学校或机构" />
+            <div className={fields.field}>
+              <label className={fields.label} htmlFor="school">学校/机构</label>
+              <input id="school" className={fields.input} value={school} onChange={e => setSchool(e.target.value)} placeholder="填写你的所在学校或机构" />
             </div>
-            <div className={`${styles.field} ${styles.fullWidth}`}>
-              <label className={styles.label} htmlFor="skills">擅长领域</label>
-              <TagInput id="skills" value={skills} onChange={setSkills} placeholder="输入标签后按回车" />
+            <div className={`${fields.field} ${styles.fullWidth}`}>
+              <label className={fields.label} htmlFor="skills">擅长领域</label>
+              <TagInput className={fields.tags} id="skills" value={skills} onChange={setSkills} placeholder="输入标签后按回车" />
             </div>
-            <div className={`${styles.field} ${styles.fullWidth}`}>
-              <label className={styles.label} htmlFor="bio">个人简介</label>
-              <textarea id="bio" className={styles.textarea} value={bio} onChange={e => setBio(e.target.value)} placeholder="介绍一下自己..." />
+            <div className={`${fields.field} ${styles.fullWidth}`}>
+              <label className={fields.label} htmlFor="bio">个人简介</label>
+              <textarea id="bio" className={fields.textarea} value={bio} onChange={e => setBio(e.target.value)} placeholder="介绍一下自己" />
             </div>
           </div>
         </div>
 
         <div className={styles.actions}>
-          {saveMessage ? <span style={{ color: "var(--color-primary-strong)" }}>{saveMessage}</span> : null}
+          {saveMessage && <span className={styles.saveMessage} role="status">{saveMessage}</span>}
+          <button type="button" className="ghost-button" onClick={() => navigate("/profile")}>返回</button>
+          <button type="submit" className={fields.primary} disabled={isSaving}>
+            {isSaving ? "保存中…" : "保存修改"}
+          </button>
         </div>
       </form>
     </AppLayout>

@@ -1,3 +1,4 @@
+import { avatarFor } from "@/components/cards/artwork";
 import { useLocation, useNavigate } from "react-router-dom";
 import UserBadge from "@/components/common/UserBadge";
 import { useAuth } from "@/context/AuthContext";
@@ -30,7 +31,7 @@ const AuthStatus = () => {
   }
 
   const displayName = user.nickname || "用户";
-  const avatarUrl = user.avatar || undefined;
+  const avatarUrl = avatarFor(user.avatar || undefined);
 
   const handleLogout = async () => {
     try {

@@ -1,11 +1,10 @@
 import AppLayout from "@/components/layout/AppLayout";
 import MainHeader from "@/components/layout/MainHeader";
-import SectionHeader from "@/components/common/SectionHeader";
+import fields from "./WritingFields.module.css";
 import TagInput from "@/components/common/TagInput";
 import { useNavigate } from "react-router-dom";
 import { useRef, useState } from "react";
 import { knowpostService, uploadToPresigned, computeSha256 } from "@/services/knowpostService";
-import AuthStatus from "@/features/auth/AuthStatus";
 import { useAuth } from "@/context/AuthContext";
 import styles from "./CreatePage.module.css";
 
@@ -80,6 +79,10 @@ const CreatePage = () => {
   };
 
   const handlePublish = async () => {
+    if (!tokens?.accessToken) {
+      setError("发布前请先登录。请复制并保存已经输入的内容。");
+      return;
+    }
     setMessage(null);
     setError(null);
     if (!title.trim()) {
@@ -175,34 +178,30 @@ const CreatePage = () => {
     <AppLayout
       header={
         <MainHeader
-          headline="创建图文"
-          subtitle="分享你的知识，让更多人受益"
-          rightSlot={<AuthStatus />}
+          headline="写知文"
+          subtitle={tokens ? undefined : "请先登录再开始写作。访客输入的内容不会保存。"}
         />
       }
     >
       <div className={styles.formCard}>
-        <SectionHeader title="基本信息" subtitle="精准描述你的内容，帮助同学快速了解" />
-        <div className={styles.formGrid}>
-          <div className={`${styles.field} ${styles.fullWidth}`}>
-            <label className={styles.label} htmlFor="title">
-              标题 *
-            </label>
+        <section className={styles.editor} aria-label="文章编辑">
+          <div className={fields.field}>
+            <label className={fields.label} htmlFor="title">标题 *</label>
             <input
-              id="title"
-              className={styles.input}
-              placeholder="输入内容标题"
-              value={title}
-              onChange={e => setTitle(e.target.value)}
+              id="title" className={styles.titleInput} placeholder="输入文章标题" aria-required="true"
+              value={title} onChange={e => setTitle(e.target.value)}
             />
           </div>
-          <div className={`${styles.field} ${styles.fullWidth}`}>
-            <label className={styles.label}>图片（可选）</label>
-            <div
-              className={styles.uploadBox}
-              role="button"
-              tabIndex={0}
-              aria-disabled={imageUploading || submitting}
+          <div className={fields.field}>
+            <label className={fields.label} htmlFor="content">正文 *</label>
+            <textarea
+              id="content" className={styles.bodyInput} placeholder="在这里开始写作…" aria-required="true"
+              value={content} onChange={e => setContent(e.target.value)}
+            />
+          </div>
+          <div className={fields.field}>
+            <span className={fields.label}>配图 <small className={styles.optional}>可选</small></span>
+            <button type="button" className={styles.uploadBox} disabled={!tokens || imageUploading || submitting}
               onClick={() => {
                 if (imageUploading || submitting) return;
                 if (uploadedImgUrls.length >= MAX_IMAGES) {
@@ -210,107 +209,63 @@ const CreatePage = () => {
                   return;
                 }
                 fileInputRef.current?.click();
-              }}
-              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") fileInputRef.current?.click(); }}
-            >
-              <span>{imageUploading ? "正在上传…" : "点击上传图片"}</span>
-              <small>支持 JPG / PNG / SVG，最多 {MAX_IMAGES} 张；单张不超过 5MB（已选 {uploadedImgUrls.length} / {MAX_IMAGES}）</small>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                multiple
-                disabled={imageUploading || submitting}
-                className={styles.fileInputHidden}
-                onChange={e => handleSelectImages(e.target.files)}
-              />
-            </div>
-            {uploadedImgUrls.length > 0 ? (
+              }}>
+              <span>{imageUploading ? "正在上传…" : "选择图片"}</span>
+              <small>JPG / PNG / SVG，单张不超过 5 MB，已选 {uploadedImgUrls.length} / {MAX_IMAGES} 张</small>
+            </button>
+            <input ref={fileInputRef} type="file" accept="image/*" multiple hidden
+              disabled={!tokens || imageUploading || submitting} onChange={e => handleSelectImages(e.target.files)} />
+            {uploadedImgUrls.length > 0 && (
               <div className={styles.thumbGrid}>
                 {uploadedImgUrls.map((url, idx) => (
-                  <img key={idx} src={url} alt="" className={styles.thumb} onClick={() => setPreviewUrl(url)} />
+                  <button type="button" key={idx} onClick={() => setPreviewUrl(url)} aria-label={`预览配图 ${idx + 1}`}>
+                    <img src={url} alt="" className={styles.thumb} />
+                  </button>
                 ))}
               </div>
-            ) : null}
+            )}
           </div>
-          <div className={`${styles.field} ${styles.fullWidth}`}>
-            <label className={styles.label} htmlFor="content">
-              内容正文 *
-            </label>
-            <textarea
-              id="content"
-              className={styles.textarea}
-              placeholder="写下你的知识内容..."
-              value={content}
-              onChange={e => setContent(e.target.value)}
-            />
-          </div>
-          <div className={`${styles.field} ${styles.fullWidth}`}>
+        </section>
+
+        <aside className={styles.publishPanel} aria-labelledby="publish-heading">
+          <h2 id="publish-heading">发布设置</h2>
+          <div className={fields.field}>
             <div className={styles.fieldHeader}>
-              <label className={styles.label} htmlFor="summary">知识摘要</label>
-              <div className={styles.headActions}>
-                <span>AI 摘要</span>
-                <div
-                  className={`${styles.inlineSwitch} ${aiSummaryEnabled ? styles.inlineSwitchOn : ""}`}
-                  role="button"
-                  tabIndex={0}
-                  aria-pressed={aiSummaryEnabled}
-                  aria-label="AI 摘要开关"
-                  onClick={handleToggleAiSummary}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") handleToggleAiSummary(); }}
-                />
-                {aiSummaryLoading ? <small className={styles.muted}>生成中…</small> : null}
-              </div>
+              <label className={fields.label} htmlFor="summary">摘要</label>
+              <button type="button" className={styles.aiToggle} aria-pressed={aiSummaryEnabled}
+                aria-label="AI 摘要开关" onClick={handleToggleAiSummary}>
+                <span>{aiSummaryLoading ? "生成中…" : "AI 摘要"}</span>
+                <span className={`${styles.switch} ${aiSummaryEnabled ? styles.switchOn : ""}`} aria-hidden="true" />
+              </button>
             </div>
-            <textarea
-              id="summary"
-              className={styles.textarea}
-              placeholder="填写内容摘要（50字以内）"
-              value={summary}
-              onChange={e => setSummary(e.target.value)}
-            />
+            <textarea id="summary" className={fields.textarea} rows={4} placeholder="填写 50 字以内的摘要"
+              value={summary} onChange={e => setSummary(e.target.value)} />
             <small className={summary.trim().length > 50 ? styles.charCountOver : styles.charCount}>
               {summary.trim().length} / 50
             </small>
           </div>
-          <div className={styles.field}>
-            <label className={styles.label} htmlFor="tags">
-              标签
-            </label>
-            <TagInput
-              id="tags"
-              value={tags}
-              onChange={setTags}
-              placeholder="输入标签后按回车"
-            />
+          <div className={fields.field}>
+            <label className={fields.label} htmlFor="tags">标签</label>
+            <TagInput id="tags" className={fields.tags} value={tags} onChange={setTags} placeholder="输入标签后按回车" />
           </div>
-          <div className={`${styles.field} ${styles.fullWidth}`}>
-            <div
-              className={styles.toggle}
-              role="button"
-              tabIndex={0}
-              onClick={() => setVisiblePublic(prev => !prev)}
-              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setVisiblePublic(prev => !prev); }}
-            >
-              <div>
-                <div className={styles.label}>可见范围</div>
-                <small>{visiblePublic ? "公开" : "私密"}</small>
-              </div>
-              <div className={`${styles.switch} ${visiblePublic ? styles.switchOn : ""}`} aria-hidden="true" />
-            </div>
-          </div>
-        </div>
-        <div className={styles.actions}>
-          <button type="button" className={styles.submit} onClick={handlePublish} disabled={submitting || imageUploading}>
+          <button type="button" className={styles.visibility} role="switch" aria-checked={visiblePublic}
+            aria-label="公开文章" onClick={() => setVisiblePublic(prev => !prev)}>
+            <span className={fields.label}>可见范围</span>
+            <span className={styles.visibilityValue}>
+              {visiblePublic ? "公开" : "私密"}
+              <span className={`${styles.switch} ${visiblePublic ? styles.switchOn : ""}`} aria-hidden="true" />
+            </span>
+          </button>
+          {error && <div className={styles.error} role="alert">{error}</div>}
+          {message && <div className={styles.success} role="status">{message}</div>}
+          <button type="button" className={fields.primary} onClick={handlePublish} disabled={submitting || imageUploading}>
             {submitting ? "发布中…" : "发布"}
           </button>
-        </div>
-        {error ? <div className={styles.error}>{error}</div> : null}
-        {message ? <div className={styles.success}>{message}</div> : null}
+        </aside>
         {previewUrl ? (
-          <div className={styles.previewOverlay} onClick={() => setPreviewUrl(null)}>
-            <img src={previewUrl} className={styles.previewImage} alt="预览" />
-          </div>
+          <button type="button" className={styles.previewOverlay} aria-label="关闭图片预览" onClick={() => setPreviewUrl(null)}>
+            <img src={previewUrl} className={styles.previewImage} alt="配图预览" />
+          </button>
         ) : null}
       </div>
     </AppLayout>

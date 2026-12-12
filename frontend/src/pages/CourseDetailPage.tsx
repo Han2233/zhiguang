@@ -1,11 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import AppLayout from "@/components/layout/AppLayout";
-import MainHeader from "@/components/layout/MainHeader";
-import Tag from "@/components/common/Tag";
-import SectionHeader from "@/components/common/SectionHeader";
-import { ArrowRightIcon } from "@/components/icons/Icon";
-import AuthStatus from "@/features/auth/AuthStatus";
+import { avatarFor, coverFor } from "@/components/cards/artwork";
+import { ChevronIcon } from "@/components/icons/Icon";
 import styles from "./CourseDetailPage.module.css";
 import { knowpostService } from "@/services/knowpostService";
 import { useAuth } from "@/context/AuthContext";
@@ -20,128 +17,65 @@ const CourseDetailPage = () => {
   const navigate = useNavigate();
   const { tokens, user } = useAuth();
   const [detail, setDetail] = useState<KnowpostDetailResponse | null>(null);
-  const [activeImage, setActiveImage] = useState(0);
+  const [attempt, setAttempt] = useState(0);
   const [contentText, setContentText] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
-  const [previewOpen, setPreviewOpen] = useState(false);
   const [previewIndex, setPreviewIndex] = useState(0);
-  const rowRef = useRef<HTMLDivElement | null>(null);
-  const [visibleCount, setVisibleCount] = useState<number>(0);
+  const dialog = useRef<HTMLDialogElement>(null);
   const [contentError, setContentError] = useState<string | null>(null);
-  const previewBoxRef = useRef<HTMLDivElement | null>(null);
-  const [showNavLeft, setShowNavLeft] = useState(false);
-  const [showNavRight, setShowNavRight] = useState(false);
-  const [isTouch, setIsTouch] = useState(false);
+  const [reading, setReading] = useState(false);
   // RAG 问答状态
   const [ragQuestion, setRagQuestion] = useState<string>("");
   const [ragAnswer, setRagAnswer] = useState<string>("");
   const [ragLoading, setRagLoading] = useState<boolean>(false);
   const [ragError, setRagError] = useState<string | null>(null);
   const ragESRef = useRef<EventSource | null>(null);
-  const [ragTopK, setRagTopK] = useState<number>(5);
-  const [ragMaxTokens, setRagMaxTokens] = useState<number>(1024);
+  const ragTopK = 5;
+  const ragMaxTokens = 1024;
   // 从头像 URL 推断作者 ID（示例：.../avatars/3-xxxx.jpg → 3）
-  const parseAvatarUserId = (url?: string): number | undefined => {
+  const parseAvatarUserId = (url?: string): string | undefined => {
     if (!url) return undefined;
     const m = url.match(/\/avatars\/(\d+)-/);
-    return m ? Number(m[1]) : undefined;
+    return m?.[1];
   };
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     const run = async () => {
-      if (!id) return;
+      if (signal.aborted || !id) return;
       setError(null);
+      setDetail(null);
+      setContentText("");
+      setContentError(null);
+      setReading(false);
       try {
-        const resp = await knowpostService.detail(id, tokens?.accessToken ?? undefined);
-        if (cancelled) return;
+        const resp = await knowpostService.detail(id, tokens?.accessToken, signal);
+        if (signal.aborted) return;
         setDetail(resp);
-        setActiveImage(0);
-        // 异步加载正文内容
-        if (resp.contentUrl) {
-          const allowAnonymous = resp.visible === "public";
-          if (allowAnonymous || !!tokens?.accessToken) {
-            try {
-              const text = await fetch(resp.contentUrl, { credentials: "omit" }).then(r => {
-                if (!r.ok) throw new Error(`HTTP ${r.status}`);
-                return r.text();
-              });
-              if (!cancelled) {
-                setContentText(text);
-                setContentError(null);
-              }
-            } catch (e) {
-              if (!cancelled) setContentError("正文暂不可读，可能为非公开或跨域受限");
-            }
-          } else {
-            setContentError("该知文非公开，请登录后查看正文");
-          }
+        if (!resp.contentUrl) return;
+        if (resp.visible !== "public" && !tokens?.accessToken) {
+          setContentError("该知文非公开，请登录后查看正文");
+          return;
+        }
+        setReading(true);
+        try {
+          const response = await fetch(resp.contentUrl, { credentials: "omit", signal });
+          if (!response.ok) throw new Error("加载正文失败");
+          const text = await response.text();
+          if (!signal.aborted) setContentText(text);
+        } catch {
+          if (!signal.aborted) setContentError("暂时无法载入正文。");
+        } finally {
+          if (!signal.aborted) setReading(false);
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "加载失败";
-        if (!cancelled) setError(msg);
+        if (!signal.aborted) setError(err instanceof Error ? err.message : "加载失败");
       }
     };
-    run();
-    return () => { cancelled = true; };
-  }, [id, tokens?.accessToken]);
-
-  // 计算一行可展示的图片数量
-  useEffect(() => {
-    const calc = () => {
-      const el = rowRef.current;
-      if (!el) return;
-      const width = el.clientWidth;
-      const itemW = 180;
-      const gap = 12;
-      const count = Math.max(1, Math.floor((width + gap) / (itemW + gap)));
-      setVisibleCount(count);
-    };
-    calc();
-    window.addEventListener("resize", calc);
-    return () => window.removeEventListener("resize", calc);
-  }, [detail?.images]);
-
-  useEffect(() => {
-    const touch = "ontouchstart" in window || navigator.maxTouchPoints > 0;
-    setIsTouch(touch);
-    if (touch) {
-      setShowNavLeft(true);
-      setShowNavRight(true);
-    }
-  }, []);
-
-  const handlePreviewMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (isTouch) return;
-    const el = previewBoxRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const threshold = Math.max(60, Math.min(120, rect.width * 0.08));
-    setShowNavLeft(x < threshold);
-    setShowNavRight(x > rect.width - threshold);
-  };
-
-  const handlePreviewMouseLeave = () => {
-    if (isTouch) return;
-    setShowNavLeft(false);
-    setShowNavRight(false);
-  };
-
-  const openPreview = (index: number) => {
-    setPreviewIndex(index);
-    setPreviewOpen(true);
-  };
-
-  const prevImage = () => {
-    if (!detail?.images?.length) return;
-    setPreviewIndex((i) => (i - 1 + detail.images.length) % detail.images.length);
-  };
-
-  const nextImage = () => {
-    if (!detail?.images?.length) return;
-    setPreviewIndex((i) => (i + 1) % detail.images.length);
-  };
+    queueMicrotask(run);
+    return () => controller.abort();
+  }, [attempt, id, tokens?.accessToken]);
 
   // 启动 RAG 流式问答
   const startRag = () => {
@@ -192,184 +126,88 @@ const CourseDetailPage = () => {
     };
   }, []);
 
+  const goBack = () => {
+    if (window.history.state?.idx > 0) navigate(-1);
+    else navigate("/");
+  };
+  const back = <button className={styles.back} onClick={goBack}><ChevronIcon width={17} height={17} />返回</button>;
+  if (!detail) return (
+    <AppLayout>
+      <div className={styles.loading}>
+        {back}
+        {error ? <p role="alert">{error} <button className="ghost-button" onClick={() => setAttempt(attempt + 1)}>重试</button></p>
+          : <p role="status">正在载入文章…</p>}
+      </div>
+    </AppLayout>
+  );
+
+  const images = (detail.images ?? []).map(coverFor);
+  const authorId = detail.authorId ?? parseAvatarUserId(detail.authorAvatar);
+  const step = (offset: number) => setPreviewIndex(i => (i + offset + images.length) % images.length);
+  const markdown = (text: string) => (
+    <div className={styles.markdown}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+        a: ({ node, ...props }) => <a {...props} target="_blank" rel="noreferrer" />
+      }}>{text}</ReactMarkdown>
+    </div>
+  );
   return (
-    <AppLayout
-      header={
-        <MainHeader
-          headline={detail?.title ?? ""}
-          subtitle=""
-          rightSlot={<AuthStatus />}
-        />
-      }
-      variant="cardless"
-    >
-      <article className={styles.detailCard}>
-        {error ? <div style={{ color: "var(--color-danger)" }}>{error}</div> : null}
-        {detail?.images?.length ? (
-          <div ref={rowRef} className={styles.imageRow}>
-            {(detail.images.slice(0, visibleCount)).map((src, idx) => {
-              const isLastVisible = idx === visibleCount - 1 && detail.images.length > visibleCount;
-              return (
-                <div key={src + idx} className={styles.imageItem} onClick={() => openPreview(idx)}>
-                  <img className={styles.image} src={src} alt={detail.title} />
-                  {isLastVisible ? (
-                    <div className={styles.moreBadge}>+{detail.images.length - visibleCount}</div>
-                  ) : null}
-                </div>
-              );
-            })}
-            {detail.images.length <= visibleCount
-              ? null
-              : null}
-          </div>
-        ) : null}
-        <div className={styles.titleBlock}>
-          <div className={styles.titleRow}></div>
+    <AppLayout>
+      <div className={styles.reader}>
+        <article className={styles.article}>
+          {back}
+          <h1>{detail.title}</h1>
           <div className={styles.meta}>
-            {detail?.authorAvatar ? (
-              <img className={styles.authorAvatar} src={detail.authorAvatar} alt={detail.authorNickname} />
-            ) : null}
-            <span className={styles.authorName}>{detail?.authorNickname ?? ""}</span>
-            {(() => {
-              const derivedId = detail?.authorId ?? parseAvatarUserId(detail?.authorAvatar);
-              const isSelf = (derivedId && user?.id === derivedId) || (!!detail?.authorNickname && !!user?.nickname && detail.authorNickname === user.nickname);
-              return derivedId && !isSelf ? <FollowButton targetUserId={derivedId} /> : null;
-            })()}
+            {detail.authorAvatar && <img src={avatarFor(detail.authorAvatar)} alt="" />}
+            <strong>{detail.authorNickname}</strong>
+            {authorId && String(user?.id) !== String(authorId) ? <FollowButton targetUserId={authorId} /> : null}
+            {detail.publishTime && <time dateTime={detail.publishTime}>{new Date(detail.publishTime).toLocaleDateString("zh-CN")}</time>}
+            <LikeFavBar entityId={detail.id}
+              initialCounts={{ like: detail.likeCount ?? 0, fav: detail.favoriteCount ?? 0 }}
+              initialState={{ liked: detail.liked, faved: detail.faved }}
+            />
           </div>
-          <div className={styles.tagList}>
-            {(detail?.tags ?? []).map(tag => (
-              <Tag key={tag}>#{tag}</Tag>
+          {images.length > 0 && <div className={styles.gallery}>
+            {images.map((src, index) => (
+              <button key={index} onClick={() => { setPreviewIndex(index); dialog.current?.showModal(); }}
+                aria-label={"查看大图 " + (index + 1)}>
+                <img src={src} alt="" />
+              </button>
             ))}
+          </div>}
+          {reading ? <p role="status">正在载入正文…</p> :
+            contentError ? <p role="alert">{contentError} <a href={detail.contentUrl} target="_blank" rel="noreferrer">查看原文</a></p>
+            : contentText ? markdown(contentText) : <p>{detail.description || "这篇知文没有正文。"}</p>}
+          <div className={styles.tags}>
+            {detail.tags?.map(tag => <Link key={tag} to={"/search?" + new URLSearchParams({q:tag})}>#{tag}</Link>)}
           </div>
-          <div className={styles.meta}>
-            {detail?.publishTime ? (
-              <span>{new Date(detail.publishTime).toLocaleDateString("zh-CN")}</span>
-            ) : null}
-          </div>
-          <div className={styles.bottomBar}>
-            {detail ? (
-              <LikeFavBar
-                entityId={detail.id}
-                initialCounts={{ like: detail.likeCount ?? 0, fav: detail.favoriteCount ?? 0 }}
-                initialState={{ liked: detail.liked, faved: detail.faved }}
-              />
-            ) : null}
-          </div>
-        </div>
-
-        <SectionHeader title="内容正文" subtitle="" />
-
-        <div className={styles.contentRow}>
-          <div className={styles.contentMain}>
-            <div className={`${styles.body} ${styles.markdown}`}>
-              {contentText ? (
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  components={{
-                    a: ({ node, ...props }) => (
-                      <a {...props} target="_blank" rel="noreferrer" />
-                    ),
-                    img: ({ node, ...props }) => (
-                      <img {...props} style={{ maxWidth: "100%", borderRadius: 12 }} />
-                    ),
-                  }}
-                >
-                  {contentText}
-                </ReactMarkdown>
-              ) : (
-                "暂无内容"
-              )}
-            </div>
-            {contentError ? (
-              <div style={{ color: "var(--color-danger)" }}>{contentError} {detail?.contentUrl ? (<a href={detail.contentUrl} target="_blank" rel="noreferrer">查看原文</a>) : null}</div>
-            ) : null}
-          </div>
-
-          <aside className={styles.ragPanel}>
-            <div className={styles.ragBody}>
-              <textarea
-                className={styles.ragTextarea}
-                placeholder="围绕本知文提问，例如：这篇知文的核心观点是什么？"
-                value={ragQuestion}
-                onChange={(e) => setRagQuestion(e.target.value)}
-              />
-              <div className={styles.ragControls}>
-                <button
-                  type="button"
-                  className={`${styles.ragBtn} ${styles.ragBtnPrimary}`}
-                  onClick={startRag}
-                  disabled={ragLoading || !ragQuestion.trim()}
-                >
-                  {ragLoading ? "生成中…" : "发送"}
-                </button>
-                <button type="button" className={`${styles.ragBtn} ${styles.ragBtnGhost}`} onClick={stopRag} disabled={!ragLoading}>
-                  停止
-                </button>
-              </div>
-              <div className={styles.ragHint}>
-                说明：仅“公开”知文支持问答，答案基于当前知文的索引片段实时生成。
-              </div>
-              {ragError ? (
-                <div style={{ color: "var(--color-danger)" }}>{ragError}</div>
-              ) : null}
-              <div className={styles.ragAnswer}>
-                {ragAnswer ? (
-                  <div className={styles.markdown}>
-                    <ReactMarkdown
-                      remarkPlugins={[remarkGfm]}
-                      components={{
-                        a: ({ node, ...props }) => (
-                          <a {...props} target="_blank" rel="noreferrer" />
-                        ),
-                        img: ({ node, ...props }) => (
-                          <img {...props} style={{ maxWidth: "100%", borderRadius: 12 }} />
-                        ),
-                      }}
-                    >
-                      {ragAnswer}
-                    </ReactMarkdown>
-                  </div>
-                ) : (
-                  <div className={styles.ragPlaceholder}>
-                    {ragLoading ? "等待生成…" : "这里将展示答案（支持流式）"}
-                  </div>
-                )}
-              </div>
-            </div>
-          </aside>
-        </div>
-
-        {previewOpen && detail?.images?.length ? (
-          <div className={styles.previewOverlay} onClick={() => setPreviewOpen(false)}>
-            <div
-              className={styles.previewBox}
-              ref={previewBoxRef}
-              onMouseMove={handlePreviewMouseMove}
-              onMouseLeave={handlePreviewMouseLeave}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <img className={styles.previewImage} src={detail.images[previewIndex]} alt={detail.title} />
-              <button
-                type="button"
-                className={`${styles.navButton} ${styles.navButtonLeft} ${showNavLeft ? styles.navButtonVisible : ""}`}
-                onClick={(e) => { e.stopPropagation(); prevImage(); }}
-                aria-label="上一张"
-              >
-                <ArrowRightIcon width={24} height={24} style={{ transform: "rotate(180deg)" }} />
-              </button>
-              <button
-                type="button"
-                className={`${styles.navButton} ${styles.navButtonRight} ${showNavRight ? styles.navButtonVisible : ""}`}
-                onClick={(e) => { e.stopPropagation(); nextImage(); }}
-                aria-label="下一张"
-              >
-                <ArrowRightIcon width={24} height={24} />
-              </button>
-              <button type="button" className={styles.closeButton} onClick={(e) => { e.stopPropagation(); setPreviewOpen(false); }} aria-label="关闭">✕</button>
-            </div>
-          </div>
-        ) : null}
-      </article>
+        </article>
+        {detail.visible === "public" && <aside className={styles.panel}>
+          <h2>文章问答</h2>
+          <p>根据这篇知文的内容回答。</p>
+          <textarea aria-label="提问" placeholder="这篇文章的核心观点是什么？" value={ragQuestion}
+            onChange={event => setRagQuestion(event.target.value)} />
+          {ragLoading ? <button onClick={stopRag}>停止生成</button>
+            : <button onClick={startRag} disabled={!ragQuestion.trim()}>发送</button>}
+          {ragError && <p role="alert">{ragError}</p>}
+          {ragAnswer ? markdown(ragAnswer) : ragLoading && <p role="status">正在生成…</p>}
+        </aside>}
+      </div>
+      {images.length > 0 && (
+        <dialog ref={dialog} aria-label="图片预览" className={styles.preview}
+          onClick={e => { if (e.target === e.currentTarget) dialog.current?.close(); }}
+          onKeyDown={e => {
+            if (e.key === "ArrowLeft") step(-1);
+            if (e.key === "ArrowRight") step(1);
+          }}>
+          <img src={images[previewIndex]} alt={detail.title} />
+          <button aria-label="关闭" className={styles.close} onClick={() => dialog.current?.close()}>×</button>
+          {images.length > 1 && <>
+            <button aria-label="上一张" className={styles.prev} onClick={() => step(-1)}><ChevronIcon /></button>
+            <button aria-label="下一张" className={styles.next} onClick={() => step(1)}><ChevronIcon /></button>
+          </>}
+        </dialog>
+      )}
     </AppLayout>
   );
 };

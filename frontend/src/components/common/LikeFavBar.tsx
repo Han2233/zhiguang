@@ -68,7 +68,7 @@ const LikeFavBar = ({
   }, [initialState?.liked, initialState?.faved]);
 
   const mustLogin = () => {
-    navigate("/login", { state: { from: location.pathname } });
+    navigate("/login", { state: { from: location.pathname + location.search + location.hash } });
   };
 
   const onLikeClick = async (e: React.MouseEvent) => {

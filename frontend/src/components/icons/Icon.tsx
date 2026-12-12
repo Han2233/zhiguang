@@ -80,3 +80,23 @@ export const BookmarkIcon = createIcon(
     <path d="M7.5 4h9a1 1 0 0 1 1 1v14l-5.5-3.5L6.5 19V5a1 1 0 0 1 1-1z" />
   </>
 );
+
+export const FlameIcon = createIcon(
+  <path stroke="none" fill="currentColor" d="M12 1c.7 4.6-4.2 6.8-4.2 10.1-1.6-.7-2-2.7-1.9-3.6C.6 14 4.9 22 11.6 22c-4.2-2.6.9-5.3 1.2-8.3 1.6 1.6 4.1 5.3.7 8.1C22 20.2 23.8 10.7 12 1Z" />
+);
+
+export const RefreshIcon = createIcon(
+  <path d="M20.5 9a9 9 0 0 0-15-3L3 9m0-5v5h5M3.5 15a9 9 0 0 0 15 3l2.5-3m0 5v-5h-5" />
+);
+
+export const GridIcon = createIcon(
+  <g>{[4,14].flatMap(x => [4,14].map(y =>
+    <rect key={x*100+y} x={x} y={y} width="6" height="6" rx="1" />
+  ))}</g>
+);
+
+export const ListIcon = createIcon(
+  <path d="M4 5h3m4 0h9M4 12h3m4 0h9M4 19h3m4 0h9" />
+);
+
+export const ChevronIcon = createIcon(<path d="m9 6 6 6-6 6" />);

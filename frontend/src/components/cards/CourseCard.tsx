@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import clsx from "clsx";
 import { Link } from "react-router-dom";
-import Tag from "@/components/common/Tag";
-import { HeartIcon } from "@/components/icons/Icon";
+import { avatarFor, coverFor } from "./artwork";
 import { useAuth } from "@/context/AuthContext";
 import { knowpostService } from "@/services/knowpostService";
 import type { KnowpostDetailResponse, VisibleScope } from "@/types/knowpost";
@@ -34,21 +33,13 @@ export type CourseCardProps = {
   title: string;
   summary: string;
   tags: string[];
-  authorTags?: string[];
-  isFree?: boolean;
   isTop?: boolean;
   teacher: {
     name: string;
-    avatarText?: string;
     avatarUrl?: string;
-  };
-  stats?: {
-    likes: number;
-    views: number;
   };
   coverImage?: string;
   layout?: "vertical" | "horizontal";
-  showPlayBadge?: boolean;
   footerExtra?: ReactNode;
   to?: string;
   className?: string;
@@ -61,14 +52,10 @@ const CourseCard = ({
   title,
   summary,
   tags,
-  authorTags,
-  isFree = true,
   isTop,
   teacher,
-  stats,
   coverImage,
   layout = "vertical",
-  showPlayBadge,
   footerExtra,
   to,
   className,
@@ -177,78 +164,23 @@ const CourseCard = ({
     }
   };
 
+  const [failedImage, setFailedImage] = useState<string>();
+  const cover = coverFor(coverImage);
+  const avatar = avatarFor(teacher.avatarUrl);
   const content = (
     <>
-      {/* 取消免费标识展示，保持卡片简洁 */}
-      {/* 图片置于卡片顶部，保持原始比例；播放标识覆盖在封面中央 */}
-      {coverImage ? (
-        <div className={styles.coverWrap}>
-          <img className={styles.cover} src={coverImage} alt={title} loading="lazy" />
-          {showPlayBadge ? (
-            <div className={styles.playBadge}>
-              <svg width="24" height="24" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <polygon points="6,4 12,8 6,12" fill="currentColor" />
-              </svg>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div className={styles.content}>
-        <h3 className={styles.title}>{title}</h3>
-        {summary.trim() ? (
-          <p className={styles.description}>{renderEmHighlightedText(summary)}</p>
-        ) : null}
-        {tags?.length ? (
-          <div className={styles.tagGroups}>
-            {tags.map(tag => (
-              <Tag key={tag}>#{tag}</Tag>
-            ))}
-          </div>
-        ) : null}
+      <div className={styles.coverBox}>
+        {cover && cover !== failedImage ? (
+          <img className={styles.cover} src={cover} alt="" loading="lazy" onError={() => setFailedImage(cover)} />
+        ) : <span className={styles.textCover}>{tags[0] || "知光"}</span>}
       </div>
-
-      <div className={styles.meta}>
-        <div className={styles.teacher}>
-          {teacher.avatarUrl ? (
-            <img className={styles.teacherAvatarImg} src={teacher.avatarUrl} alt={teacher.name} />
-          ) : (
-            <div className={styles.teacherAvatar}>{teacher.avatarText ?? (teacher.name?.charAt(0) || "?")}</div>
-          )}
-          <div className={styles.teacherInfo}>
-            <span className={styles.teacherName}>{teacher.name}</span>
-            {authorTags?.length ? (
-              <div className={styles.authorTags}>
-                {authorTags.map(tag => (
-                  <span key={tag} className={styles.authorTag}>#{tag}</span>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        </div>
-        {footerExtra ? null : (
-          <div className={styles.stats}>
-            {stats ? (
-              <>
-                <span className={styles.statItem}>
-                  <HeartIcon width={16} height={16} strokeWidth={1.6} />
-                  {stats.likes}
-                </span>
-                <span className={styles.statItem}>👁️ {stats.views}</span>
-              </>
-            ) : null}
-          </div>
-        )}
-      </div>
-
-      {footerExtra ? (
-        <div className={styles.footerExtra}>{footerExtra}</div>
-      ) : null}
+      <h3 className={styles.title}>{renderEmHighlightedText(title)}</h3>
+      {summary && <p className={styles.description}>{renderEmHighlightedText(summary)}</p>}
     </>
   );
 
   return (
-    <article className={clsx(styles.card, className)}>
+    <article className={clsx(styles.card, layout === "horizontal" && styles.horizontal, className)}>
       {(detail?.isTop ?? isTop) ? (
         <div className={styles.topBadge}><span>置顶</span></div>
       ) : null}
@@ -276,7 +208,15 @@ const CourseCard = ({
           ) : null}
         </>
       ) : null}
-      {to ? <Link to={to}>{content}</Link> : content}
+      {to ? <Link className={styles.link} to={to}>{content}</Link> : content}
+      <div className={styles.footer}>
+        <div className={styles.teacher}>
+          {avatar ? <img src={avatar} className={styles.teacherAvatar} loading="lazy" alt="" />
+            : <span className={styles.teacherAvatar}>{teacher.name?.[0] ?? "知"}</span>}
+          <span className={styles.teacherName}>{teacher.name}</span>
+        </div>
+        {footerExtra}
+      </div>
     </article>
   );
 };

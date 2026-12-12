@@ -1,172 +1,126 @@
-import { useEffect, useMemo, useState } from "react";
+import { appendPosts } from "./discovery";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import AppLayout from "@/components/layout/AppLayout";
 import MainHeader from "@/components/layout/MainHeader";
-import SectionHeader from "@/components/common/SectionHeader";
-import AuthStatus from "@/features/auth/AuthStatus";
+import FeedCard from "@/components/cards/FeedCard";
+import { avatarFor } from "@/components/cards/artwork";
+import RelationCounters from "@/components/common/RelationCounters";
+import { ArrowRightIcon } from "@/components/icons/Icon";
 import { useAuth } from "@/context/AuthContext";
+import { knowpostService } from "@/services/knowpostService";
+import type { FeedItem } from "@/types/knowpost";
+import readingCover from "@/assets/covers/moon-courtyard-reading.jpg";
 import styles from "./ProfilePage.module.css";
 import feedStyles from "./HomePage.module.css";
-import CourseCard from "@/components/cards/CourseCard";
-import LikeFavBar from "@/components/common/LikeFavBar";
-import { knowpostService } from "@/services/knowpostService";
-import RelationCounters from "@/components/common/RelationCounters";
 
-const ProfilePage = () => {
-  const { user, tokens } = useAuth();
-  const displayName = user?.nickname ?? user?.phone ?? user?.email ?? "知光用户";
-  const avatarInitial = displayName.trim().charAt(0) || "知";
-
-  // 领域标签展示：仅解析 tagJson
-  const tags = useMemo(() => {
-    if (user && typeof user.tagJson === "string") {
-      try {
-        const parsed = JSON.parse(user.tagJson);
-        return Array.isArray(parsed)
-          ? parsed.filter((t) => typeof t === "string")
-          : [];
-      } catch {
-        return [];
-      }
-    }
+function profileTags(raw?: string) {
+  try {
+    const tags: unknown = JSON.parse(raw || "[]");
+    return Array.isArray(tags) ? tags.filter((tag): tag is string => typeof tag === "string" && !!tag.trim()) : [];
+  } catch {
     return [];
-  }, [user]);
+  }
+}
 
-
-  // 我的知文列表数据
-  const [items, setItems] = useState<Array<{
-    id: string;
-    title: string;
-    description: string;
-    coverImage?: string;
-    tags: string[];
-    tagJson?: string;
-    authorAvatar?: string;
-    authorAvator?: string;
-    authorNickname: string;
-    likeCount?: number;
-    favoriteCount?: number;
-    liked?: boolean;
-    faved?: boolean;
-    isTop?: boolean;
-  }>>([]);
-  const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(true);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  // 抽取成单一函数，供首次加载与编辑动作后复用
-  const reloadMine = async () => {
-    if (!tokens?.accessToken) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const resp = await knowpostService.mine(1, 20, tokens.accessToken);
-      setItems(resp.items ?? []);
-      setHasMore(!!resp.hasMore);
-      setPage(resp.page ?? 1);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "加载失败";
-      setError(msg);
-    } finally {
-      setLoading(false);
-    }
-  };
+function PublishedPosts({ token }: { token: string }) {
+  const [items, setItems] = useState<FeedItem[]>([]);
+  const [request, setRequest] = useState({ page: 1 });
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    void reloadMine();
-  }, [tokens?.accessToken]);
-
+    let active = true;
+    setLoading(true);
+    setError("");
+    queueMicrotask(async () => {
+      if (!active) return;
+      try {
+        const result = await knowpostService.mine(request.page, 20, token);
+        if (!active) return;
+        setItems(previous => appendPosts(request.page === 1 ? [] : previous, result.items));
+        setHasMore(result.hasMore);
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : "知文加载失败");
+      } finally {
+        if (active) setLoading(false);
+      }
+    });
+    return () => { active = false; };
+  }, [request, token]);
 
   return (
-    <AppLayout
-      header={
-        <MainHeader
-          headline="我的知光主页"
-          subtitle="完善个人信息，积累你的知识资产"
-          rightSlot={<AuthStatus />}
-        />
-      }
-    >
-      <>
-        <SectionHeader
-          title="个人信息"
-          subtitle="让同学们更快认识你"
-          actions={<Link to="/profile/edit" className="ghost-button">编辑资料</Link>}
-        />
-        <div className={styles.profileGrid}>
-          <div className={styles.avatarBox}>
-            {user?.avatar ? (
-              <img src={user.avatar} alt="avatar" className={styles.avatarImg} />
-            ) : (
-              <span>{avatarInitial}</span>
-            )}
-          </div>
-          <div className={styles.infoBox}>
-            <div className={styles.nickname}>{displayName}</div>
-            <div className={styles.tags}>
-              {tags.length > 0 ? (
-                tags.map(tag => <span key={tag}>{tag}</span>)
-              ) : (
-                <span>未设置</span>
-              )}
+    <section className={styles.posts} aria-labelledby="my-posts-heading">
+      <div className={styles.postsHeading}>
+        <h2 id="my-posts-heading">我的知文</h2>
+        <Link to="/create" className={styles.write}>写知文 <ArrowRightIcon width={16} height={16} aria-hidden="true" /></Link>
+      </div>
+      {items.length > 0 && (
+        <div className={feedStyles.masonry}>
+          {items.map(item => (
+            <FeedCard key={item.id} item={item} editable onChanged={action => {
+              if (action === "delete") setItems(previous => previous.filter(post => post.id !== item.id));
+              setRequest({ page: 1 });
+            }} />
+          ))}
+        </div>
+      )}
+      {loading && <p className={styles.status} role="status">正在加载知文…</p>}
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      {!loading && !error && items.length === 0 && <p className={styles.empty}>还没有发布知文。</p>}
+      {!loading && (error || hasMore) && (
+        <button className="ghost-button" type="button"
+          onClick={() => setRequest({ page: error ? request.page : request.page + 1 })}>
+          {error ? "重试" : "加载更多"}
+        </button>
+      )}
+    </section>
+  );
+}
+
+export default function ProfilePage() {
+  const { user, tokens } = useAuth();
+  if (!tokens?.accessToken) {
+    return (
+      <AppLayout header={<MainHeader headline="个人主页" />}>
+        <section className={styles.guest} aria-labelledby="profile-sign-in">
+          <div className={styles.invitation}>
+            <h2 id="profile-sign-in">登录后查看你的主页</h2>
+            <p>在这里整理已发布的知文，查看关注和粉丝，也可以随时更新个人资料。</p>
+            <div className={styles.actions}>
+              <Link className={styles.login} to="/login" state={{ from: "/profile" }}>登录 <ArrowRightIcon width={16} height={16} aria-hidden="true" /></Link>
+              <Link className={styles.discover} to="/">先逛逛首页</Link>
             </div>
           </div>
+          <img className={styles.guestCover} src={readingCover} alt="" />
+        </section>
+      </AppLayout>
+    );
+  }
+  if (!user) {
+    return <AppLayout header={<MainHeader headline="个人主页" />}><p className={styles.status} role="status">正在读取个人资料…</p></AppLayout>;
+  }
+
+  const name = user.nickname || user.phone || user.email || "知光用户";
+  const tags = profileTags(user.tagJson);
+  const avatar = avatarFor(user.avatar);
+  return (
+    <AppLayout header={<MainHeader headline="个人主页" />}>
+      <section className={styles.profile} aria-label="个人资料">
+        <div className={styles.avatar}>
+          <span aria-hidden="true">{Array.from(name.trim())[0]}</span>
+          {avatar && <img key={avatar} src={avatar} alt="" onError={event => { event.currentTarget.hidden = true; }} />}
         </div>
-        <div className={styles.bioBlock}>{user?.bio ?? "暂无简介"}</div>
-
-        {/* 关系计数展示 */}
-        {user?.id ? (
-          <div style={{ marginTop: 8 }}>
-            <RelationCounters userId={user.id} />
-          </div>
-        ) : null}
-
-        <SectionHeader title="我的知文" subtitle="仅显示你已发布的知文" />
-        {error ? <div style={{ color: "var(--color-danger)" }}>{error}</div> : null}
-        {!user ? (
-          <div style={{ color: "var(--color-text-muted)", padding: 12 }}>请登录后查看你的知文</div>
-        ) : (
-          <div className={feedStyles.masonry}>
-            {items.map(item => (
-              <div key={item.id} className={feedStyles.masonryItem}>
-                <CourseCard
-                  id={item.id}
-                  title={item.title}
-                  summary={item.description ?? ""}
-                  tags={item.tags ?? []}
-                  isTop={item.isTop}
-                  authorTags={(() => {
-                    try {
-                      return item.tagJson ? (JSON.parse(item.tagJson) as unknown[]).filter((t) => typeof t === "string") as string[] : [];
-                    } catch {
-                      return [];
-                    }
-                  })()}
-                  teacher={{ name: item.authorNickname, avatarUrl: item.authorAvatar ?? item.authorAvator }}
-                  coverImage={item.coverImage}
-                  to={`/post/${item.id}`}
-                  editable
-                  onChanged={(action) => {
-                    if (action === "delete") {
-                      setItems(prev => prev.filter(x => x.id !== item.id));
-                    } else {
-                      void reloadMine();
-                    }
-                  }}
-              footerExtra={<LikeFavBar entityId={item.id} compact initialCounts={{ like: item.likeCount ?? 0, fav: item.favoriteCount ?? 0 }} initialState={{ liked: item.liked, faved: item.faved }} />}
-            />
-              </div>
-            ))}
-            {loading ? <div className={feedStyles.masonryItem}><div>加载中…</div></div> : null}
-            {!loading && items.length === 0 ? (
-              <div className={feedStyles.masonryItem}><div>暂无内容</div></div>
-            ) : null}
-          </div>
-        )}
-      </>
+        <div className={styles.details}>
+          <h2>{name}</h2>
+          {tags.length > 0 && <div className={styles.tags}>{tags.map(tag => <span key={tag}>{tag}</span>)}</div>}
+          {user.bio && <p className={styles.bio}>{user.bio}</p>}
+        </div>
+        <Link className={`ghost-button ${styles.edit}`} to="/profile/edit">编辑资料</Link>
+        <div className={styles.relations}><RelationCounters userId={user.id} /></div>
+      </section>
+      <PublishedPosts key={user.id} token={tokens.accessToken} />
     </AppLayout>
   );
-};
-
-export default ProfilePage;
+}

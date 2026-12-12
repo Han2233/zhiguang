@@ -2,14 +2,13 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import AppLayout from "@/components/layout/AppLayout";
 import MainHeader from "@/components/layout/MainHeader";
-import SectionHeader from "@/components/common/SectionHeader";
+import { appendPosts, filterPublic } from "./discovery";
+import { useFeed } from "./useFeed";
 import SearchBar from "@/components/common/SearchBar";
-import AuthStatus from "@/features/auth/AuthStatus";
 import styles from "./SearchPage.module.css";
 import { searchService } from "@/services/searchService";
 import type { FeedItem } from "@/types/knowpost";
-import CourseCard from "@/components/cards/CourseCard";
-import LikeFavBar from "@/components/common/LikeFavBar";
+import FeedCard from "@/components/cards/FeedCard";
 import feedStyles from "./HomePage.module.css";
 import { useAuth } from "@/context/AuthContext";
 
@@ -53,7 +52,7 @@ const SearchView = ({ term, signedIn, onSubmit }: SearchViewProps) => {
     searchService.query({ q: term, after: request.after }, signal)
       .then(result => {
         if (signal.aborted) return;
-        setItems(previous => request.after ? [...previous, ...result.items] : result.items);
+        setItems(previous => appendPosts(request.after ? previous : [], result.items));
         setNextAfter(result.hasMore ? result.nextAfter : null);
       })
       .catch(() => {
@@ -103,76 +102,51 @@ const SearchView = ({ term, signedIn, onSubmit }: SearchViewProps) => {
   };
 
   const returnAfterLogin = q.trim() ? `/search?${new URLSearchParams({ q: q.trim() })}` : "/search";
-  let subtitle: string | undefined = "请输入关键词后搜索";
-  if (!signedIn) subtitle = undefined;
-  else if (loading) subtitle = "加载中…";
-  else if (error) subtitle = error;
-  else if (items.length > 0) subtitle = `已显示 ${items.length} 条`;
-  else if (term) subtitle = "未找到匹配的知文";
+  const guestFeed = useFeed(!signedIn && !!term, true);
+  const results = signedIn ? items : filterPublic(guestFeed.items, term);
+  const busy = signedIn ? loading : guestFeed.loading;
+  const problem = signedIn ? error : guestFeed.error;
+  const more = signedIn ? nextAfter : guestFeed.hasMore;
 
   return (
-    <AppLayout
-      header={
-        <MainHeader
-          headline="搜索你想学习的知识"
-          subtitle="输入关键词，查找相关知文"
-          rightSlot={<AuthStatus />}
-        >
-          <SearchBar
-            placeholder="搜索你想学习的知识..."
-            value={q}
-            suggestions={signedIn && q.trim() !== term ? suggestions : undefined}
-            suggestLoading={suggestLoading}
-            onSuggestionClick={submit}
-            onChange={setQ}
-            onSubmit={() => submit(q)}
-          />
-        </MainHeader>
-      }
-    >
-      <>
-        {!signedIn && (
-          <div className={styles.loginHint}>
-            搜索知文需要登录。
-            <Link to="/login" state={{ from: returnAfterLogin }}>前往登录</Link>
-          </div>
-        )}
-        <SectionHeader title="搜索结果" subtitle={subtitle} />
-        <div className={feedStyles.masonry}>
-          {items.map(item => (
-            <div key={item.id} className={feedStyles.masonryItem}>
-              <CourseCard
-                id={item.id}
-                title={item.title}
-                summary={item.description ?? ""}
-                tags={item.tags ?? []}
-                isTop={item.isTop}
-                authorTags={(() => {
-                  try {
-                    return item.tagJson ? (JSON.parse(item.tagJson) as unknown[]).filter((t) => typeof t === "string") as string[] : [];
-                  } catch {
-                    return [];
-                  }
-                })()}
-                teacher={{ name: item.authorNickname, avatarUrl: item.authorAvatar ?? item.authorAvator }}
-                coverImage={item.coverImage}
-                to={`/post/${item.id}`}
-                footerExtra={<LikeFavBar entityId={item.id} compact initialCounts={{ like: item.likeCount ?? 0, fav: item.favoriteCount ?? 0 }} initialState={{ liked: item.liked, faved: item.faved }} />}
-              />
-            </div>
+    <AppLayout>
+      <section className={styles.shell}>
+        <MainHeader headline="搜索知文" />
+        <SearchBar
+          placeholder="搜索知文、话题…"
+          value={q}
+          suggestions={signedIn && q.trim() !== term ? suggestions : undefined}
+          suggestLoading={suggestLoading}
+          onSuggestionClick={submit}
+          onChange={setQ}
+          onSubmit={() => submit(q)}
+        />
+        <div className={styles.suggestions}>
+          <span>试试搜索</span>
+          {["Java", "CSS", "摄影", "城市步行", "阅读", "早八早餐"].map(keyword => (
+            <button key={keyword} onClick={() => submit(keyword)}>{keyword}</button>
           ))}
         </div>
-        {(nextAfter || error) && (
-          <button
-            className={styles.loadMoreBtn}
-            type="button"
-            disabled={loading}
-            onClick={() => setRequest(error ? { ...request } : { after: nextAfter ?? undefined })}
-          >
-            {error ? "重试" : "加载更多"}
-          </button>
-        )}
-      </>
+        {!signedIn && <p className={styles.hint}>
+          可搜索公开知文的标题、摘要和标签。<Link to="/login" state={{ from: returnAfterLogin }}>登录</Link>后可搜索全文。
+        </p>}
+        {term && <div className={styles.results}>
+          <div className={styles.status} role="status">
+            {results.length > 0 && <span>已显示 {results.length} 篇知文</span>}
+            {busy ? <span>搜索中…</span> : !problem && !results.length && !more && "没找到相关知文，试试更短的词。"}
+          </div>
+          <div className={feedStyles.list}>
+            {results.map(item => <FeedCard key={item.id} item={item} layout="horizontal" />)}
+          </div>
+          {problem && <p role="alert">{problem}</p>}
+          {!busy && (more || problem) && (
+            <button className="ghost-button" type="button" onClick={signedIn ?
+              () => setRequest(error ? { ...request } : { after: nextAfter ?? undefined }) : guestFeed.loadMore}>
+              {problem ? "重试" : "加载更多"}
+            </button>
+          )}
+        </div>}
+      </section>
     </AppLayout>
   );
 };

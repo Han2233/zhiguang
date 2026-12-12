@@ -1,37 +1,15 @@
-._bar {
-  display: inline-flex;
-  align-items: center;
-  gap: 14px;
-  font-size: 13px;
-  color: var(--color-text-muted);
-}
-
-.btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  cursor: pointer;
-  user-select: none;
-}
-
-.btn:hover { color: var(--color-text); }
-
-.liked { color: #e74c3c; }
-.faved { color: var(--color-primary-strong); }
-
-.count {
-  min-width: 10px;
-}
-
-.compact .btn {
-  padding: 0;
-}
-
-.disabled {
-  opacity: 0.6;
-  pointer-events: none;
+._bar,.btn { display:inline-flex; align-items:center; }
+._bar { gap:16px; font-size:14px; color:#60666b; flex-shrink:0; }
+.btn { gap:4px; min-height:30px; font-variant-numeric:tabular-nums; }
+.btn:hover { color:var(--color-text-strong); }
+.compact { gap:10px; font-size:13px; }
+.compact .btn { gap:2px; }
+.liked,.liked:hover { color:#de4028; }
+.faved,.faved:hover { color:#d97410; }
+.liked svg,.faved svg { fill:currentColor; }
+.disabled { opacity:.6; pointer-events:none; }
+@media(max-width:720px) {
+  .compact { gap:5px; font-size:12px; }
+  .compact svg { width:16px; height:16px; }
+  .compact .btn { gap:1px; }
 }

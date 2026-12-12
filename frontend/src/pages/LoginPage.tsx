@@ -3,7 +3,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import type { LoginRequest } from "@/types/auth";
 import { authService } from "@/services/authService";
-import styles from "./LoginPage.module.css";
+import AccountFormLayout from "./AccountFormLayout";
+import styles from "./AccountForm.module.css";
 
 type LocationState = {
   from?: string;
@@ -76,75 +77,66 @@ const LoginPage = () => {
   const isDisabled = submitting || !identifier || !code;
 
   return (
-    <div className={styles.page}>
-      <div className={styles.card}>
-        <div className={styles.titleBlock}>
-          <h1 className={styles.title}>欢迎回来</h1>
-          <p className={styles.subtitle}>登录知光，与知识发光</p>
+    <AccountFormLayout title="登录知光">
+      <form className={styles.form} onSubmit={handleSubmit}>
+
+        <div className={styles.field}>
+          <label className={styles.label} htmlFor="identifier">
+            手机号
+          </label>
+          <input
+            id="identifier"
+            className={styles.input}
+            value={identifier}
+            onChange={event => setIdentifier(event.target.value)}
+            placeholder="请输入手机号"
+            type="tel"
+            autoComplete="tel"
+          />
+        </div>
+        <div className={styles.field}>
+          <label className={styles.label} htmlFor="code">
+            验证码
+          </label>
+          <div className={styles.codeRow}>
+            <input
+              id="code"
+              className={styles.input}
+              value={code}
+              onChange={event => setCode(event.target.value)}
+              placeholder="请输入验证码"
+              autoComplete="one-time-code"
+              inputMode="numeric"
+            />
+            <button
+              type="button"
+              className={styles.codeButton}
+              disabled={sendingCode || countdown > 0}
+              onClick={handleSendCode}
+            >
+              {countdown > 0 ? `${countdown}s` : "获取验证码"}
+            </button>
+          </div>
         </div>
 
-        <form className={styles.form} onSubmit={handleSubmit}>
-          {/* 只保留手机号 + 验证码登录，不提供选择 */}
+        {error ? <div className={styles.error} role="alert">{error}</div> : null}
 
-          <div className={styles.field}>
-            <label className={styles.label} htmlFor="identifier">
-              手机号
-            </label>
-            <input
-              id="identifier"
-              className={styles.input}
-              value={identifier}
-              onChange={event => setIdentifier(event.target.value)}
-              placeholder="请输入账号"
-              type="tel"
-              autoComplete="tel"
-            />
-          </div>
-          <div className={styles.field}>
-            <label className={styles.label} htmlFor="code">
-              验证码
-            </label>
-            <div className={styles.codeRow}>
-              <input
-                id="code"
-                className={styles.input}
-                value={code}
-                onChange={event => setCode(event.target.value)}
-                placeholder="请输入验证码"
-                autoComplete="one-time-code"
-              />
-              <button
-                type="button"
-                className={styles.codeButton}
-                disabled={sendingCode || countdown > 0}
-                onClick={handleSendCode}
-              >
-                {countdown > 0 ? `${countdown}s` : "获取验证码"}
-              </button>
-            </div>
-            <span className={styles.tips}>验证码用于校验登录，不需要输入密码。</span>
-          </div>
-
-          {error ? <div className={styles.error}>{error}</div> : null}
-
-          <div className={styles.actions}>
-            <button type="submit" className={styles.submitButton} disabled={isDisabled}>
-              {submitting ? "登录中..." : "登录"}
+        <div className={styles.actions}>
+          <button type="submit" className={styles.submitButton} disabled={isDisabled}>
+            {submitting ? "登录中..." : "登录"}
+          </button>
+          <div className={styles.switchLink}>
+            还没有账号？
+            <button
+              type="button"
+              onClick={() => navigate("/register", { state: { from } })}
+            >
+              前往注册
             </button>
-            <div className={styles.switchLink}>
-              还没有账号？
-              <button
-                type="button"
-                style={{ background: "none", border: "none", color: "var(--color-primary-strong)", fontWeight: 600, cursor: "pointer" }}
-                onClick={() => navigate("/register", { state: { from } })}
-              >
-                前往注册
-              </button>
-            </div>
           </div>
-        </form>
-      </div>
-    </div>
+        </div>
+      </form>
+    </AccountFormLayout>
   );
 };
 

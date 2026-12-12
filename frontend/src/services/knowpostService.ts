@@ -71,8 +71,9 @@ export const knowpostService = {
   ,
 
   // 获取知文详情（公开内容无需鉴权；非公开需要作者凭证）
-  detail: (id: string, accessToken?: string) =>
+  detail: (id: string, accessToken?: string, signal?: AbortSignal) =>
     apiFetch<KnowpostDetailResponse>(`${KNOWPOST_PREFIX}/detail/${id}`, {
+      signal,
       accessToken: accessToken ?? null
     })
   ,

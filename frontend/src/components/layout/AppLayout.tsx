@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, type ReactNode } from "react";
 import Sidebar from "./Sidebar";
 import styles from "./AppLayout.module.css";
 
@@ -9,13 +9,14 @@ type AppLayoutProps = {
 };
 
 const AppLayout = ({ header, children, variant = "default" }: AppLayoutProps) => {
+  useLayoutEffect(() => { window.scrollTo(0, 0); }, []);
   return (
     <div className="app-shell">
       <Sidebar />
-      <div className={styles.container}>
+      <main className={styles.container}>
         {header}
         <div className={variant === "default" ? styles.pageCard : styles.main}>{children}</div>
-      </div>
+      </main>
     </div>
   );
 };

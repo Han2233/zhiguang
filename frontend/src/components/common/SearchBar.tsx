@@ -24,6 +24,7 @@ const SearchBar = ({ placeholder, value, onChange, onSubmit, buttonLabel = "搜�
     <div className={styles.wrapper}>
       <SearchIcon width={20} height={20} strokeWidth={1.8} />
       <input
+        type="search" aria-label="搜索知文"
         className={styles.input}
         value={value}
         placeholder={placeholder}
@@ -31,7 +32,7 @@ const SearchBar = ({ placeholder, value, onChange, onSubmit, buttonLabel = "搜�
         onFocus={() => setFocused(true)}
         onBlur={() => setTimeout(() => setFocused(false), 120)}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
             setFocused(false);
             onSubmit?.();
           }
@@ -47,16 +48,17 @@ const SearchBar = ({ placeholder, value, onChange, onSubmit, buttonLabel = "搜�
             <div className={styles.dropdownEmpty}>加载中…</div>
           ) : suggestions?.length ? (
             suggestions.map((s) => (
-              <div
+              <button type="button"
                 key={s}
                 className={styles.dropdownItem}
-                onMouseDown={() => {
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => {
                   setFocused(false);
                   onSuggestionClick?.(s);
                 }}
               >
                 {s}
-              </div>
+              </button>
             ))
           ) : (
             <div className={styles.dropdownEmpty}>无联想结果</div>
