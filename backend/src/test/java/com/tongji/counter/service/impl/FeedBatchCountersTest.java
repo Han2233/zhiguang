@@ -1,6 +1,10 @@
 package com.tongji.counter.service.impl;
 
 import com.tongji.counter.schema.CounterSchema;
+import com.tongji.counter.schema.BitmapShard;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Random;
 import com.tongji.counter.service.CounterService.ViewerActions;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.connection.RedisConnection;
@@ -80,6 +84,45 @@ class FeedBatchCountersTest {
                 eq(bytes("bm:like:knowpost:31:1")), eq(bytes("bm:fav:knowpost:31:1")),
                 eq(bytes("bm:like:knowpost:22:1")), eq(bytes("bm:fav:knowpost:22:1")), eq(bytes("9")));
         verify(redis).execute(any(RedisCallback.class));
+        verifyNoMoreInteractions(redis);
+    }
+
+    @Test
+    void eachOfOneMillionUserAddressesMapsToADistinctBitAcross32Shards() {
+        int addresses = 1_048_576;
+        BitSet seen = new BitSet(addresses);
+        for (long id = 0; id < addresses; id++) {
+            long chunk = BitmapShard.chunkOf(id);
+            long bit = BitmapShard.bitOf(id);
+            assertTrue(chunk < 32 && bit >= 0 && bit < 32_768);
+            seen.set(Math.toIntExact(chunk * 32_768 + bit));
+        }
+        assertEquals(addresses, seen.cardinality());
+        assertEquals(32, BitmapShard.chunkOf(addresses));
+        assertEquals(0, BitmapShard.bitOf(addresses));
+    }
+
+    @Test
+    void decodesBothUnsignedCountersAcrossTwentyFullFeedPages() {
+        Random random = new Random(20261212);
+        long[] edges = {0, 127, 128, 255, 256, 0x7fffffffL, 0x80000000L, 0xffffffffL};
+        for (int page = 0; page < 20; page++) {
+            var ids = new ArrayList<String>();
+            var bytes = new ArrayList<byte[]>();
+            var expected = new java.util.LinkedHashMap<String, Map<String, Long>>();
+            for (int j = 0; j < 50; j++) {
+                String id = Integer.toString(page * 50 + j);
+                long like = j < edges.length ? edges[j] : Integer.toUnsignedLong(random.nextInt());
+                long fav = j < edges.length ? edges[edges.length - 1 - j] : Integer.toUnsignedLong(random.nextInt());
+                ids.add(id);
+                bytes.add(ByteBuffer.allocate(20).putInt(17).putInt((int) like).putInt((int) fav)
+                        .putInt(23).putInt(42).array());
+                expected.put(id, Map.of("like", like, "fav", fav));
+            }
+            snapshots(bytes);
+            assertEquals(expected, counters.getCountsBatch("knowpost", ids, List.of("like", "fav")));
+        }
+        verify(redis, times(20)).execute(any(RedisCallback.class));
         verifyNoMoreInteractions(redis);
     }
 
