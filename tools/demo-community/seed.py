@@ -244,7 +244,17 @@ def corpus():
                 draft=draft,
             )
         )
-    return posts
+    expansion = json.loads((HERE / "content" / "expansion.json").read_text())
+    existing = {post["slug"] for post in posts}
+    if len(expansion) != 20 or len(existing | {post["slug"] for post in expansion}) != len(posts) + len(expansion):
+        raise ValueError("Invalid expansion article count or duplicate slug")
+    # Spread new posts around the earlier edition while retaining the original article timestamps.
+    hours_before_anchor = (0, 17, 42, 70, 102, 145, 209, 254, 325, 349,
+                           377, 402, 431, 464, 493, 525, 554, 587, 615, 647)
+    for article, hours in zip(expansion, hours_before_anchor, strict=True):
+        article["batch"] = "20261212"
+        article["hours_before_anchor"] = hours
+    return posts + expansion
 
 
 def publish(args, rec, token, p, state, save, ordinal):
@@ -310,6 +320,10 @@ def publish(args, rec, token, p, state, save, ordinal):
         published_at = datetime.fromisoformat(args.anchor) - timedelta(
             hours=5 + ordinal * 17, minutes=ordinal * 3
         )
+        if p.get("batch") == "20261212":
+            published_at = datetime.fromisoformat(args.expansion_anchor) - timedelta(
+                hours=p["hours_before_anchor"]
+            )
         cur.execute(
             "UPDATE know_posts SET create_time=%s,publish_time=%s WHERE id=%s AND creator_id=%s",
             (
@@ -341,6 +355,8 @@ def graph(posts):
     rng = random.Random(5089)
     users = list(PEOPLE)[:-1]
     public = [p for p in posts if p.get("visibility", "public") == "public"]
+    additions = [p for p in public if p.get("batch") == "20261212"]
+    public = [p for p in public if p.get("batch") != "20261212"]
     follows, likes, favs = [], [], []
 
     def side(key):
@@ -372,6 +388,15 @@ def graph(posts):
         likes.extend([key, p["slug"]] for p in liked)
         saved = rng.sample(liked, 2 + i % 3) + [eligible[len(liked) + 1]]
         favs.extend([key, p["slug"]] for p in saved)
+    # A separate random stream keeps every previously published user-to-post edge stable.
+    for index, p in enumerate(additions):
+        rng = random.Random("community-20261212/" + p["slug"])
+        readers = [name for name in users if name != p["author"]]
+        rng.shuffle(readers)
+        liked = readers[: 3 + index % 4]
+        saved = liked[: 1 + index % 2] + [readers[len(liked)]]
+        likes.extend([reader, p["slug"]] for reader in liked)
+        favs.extend([reader, p["slug"]] for reader in saved)
     return dict(follow=follows, like=likes, fav=favs)
 
 
@@ -384,6 +409,7 @@ def main():
     parser.add_argument("--public-dir", required=True, type=Path)
     parser.add_argument("--frontend", default="http://127.0.0.1:5173")
     parser.add_argument("--anchor", default="2026-12-07T18:00:00")
+    parser.add_argument("--expansion-anchor", default="2026-12-12T18:00:00")
     args = parser.parse_args()
     os.umask(0o077)
     args.work.mkdir(parents=True, exist_ok=True)

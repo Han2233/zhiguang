@@ -187,6 +187,12 @@ SEARCHES = (
         None,
     ),
     ("早八早餐", ["pocket-breakfast", "canteen-early-eight"], None),
+    ("中位数", ["queue-five-waits", "median-two-windows"], None),
+    ("声音地图", ["forest-sound-walk", "sound-map-captions"], None),
+    ("字幕", ["caption-pause-card", "sound-map-captions"], None),
+    ("堤灯", ["coast-blue-hour"], None),
+    ("承天寺", ["moon-courtyard-reading"], None),
+    ("CSV", ["quoted-csv-notebook"], None),
     ("桃花源记", ["peach-spring-route"], None),
     ("HTTP", ["mdn-managed-caches"], "HTTP"),
     (
@@ -263,7 +269,7 @@ def main():
     same_set(set(accounts), set(PEOPLE), "fixture accounts")
     same_set(set(ids), {p["slug"] for p in posts}, "fixture article IDs")
     require(
-        len(set(ids.values())) == 32
+        len(set(ids.values())) == len(posts)
         and len({rec["id"] for rec in accounts.values()}) == len(PEOPLE),
         "Duplicate fixture identifiers",
     )

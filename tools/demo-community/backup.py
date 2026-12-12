@@ -37,7 +37,7 @@ LOCAL_DDL = {
             PRIMARY KEY(kind,owner_id)""",
 }
 TABLES = (*SOURCE_TABLES, *LOCAL_DDL)
-SCHEMA_DEFAULT = "zhiguang_demo_backup_20261207"
+
 
 
 def check(condition, message):
@@ -51,14 +51,17 @@ def fixture_rows(work):
 
     accounts, state, plan = load("accounts"), load("state"), load("interactions")
     posts = state["posts"]
-    check(
-        len(accounts) == 18 and len(posts) == 32,
-        "Expected 18 accounts and 32 fixture posts",
-    )
+    from seed import PEOPLE, corpus
+
+    articles = corpus()
+    supported = [{post["slug"] for post in articles if post.get("batch") != "20261212"},
+                 {post["slug"] for post in articles}]
+    check(set(accounts) == set(PEOPLE) and set(posts) in supported,
+          "Unexpected account or post manifest")
     user_ids = {k: int(v["id"]) for k, v in accounts.items()}
     post_ids = {k: int(v["id"]) for k, v in posts.items()}
     check(
-        len(set(user_ids.values())) == 18 and len(set(post_ids.values())) == 32,
+        len(set(user_ids.values())) == len(accounts) and len(set(post_ids.values())) == len(posts),
         "Duplicate fixture IDs",
     )
     check(set(state["avatars"]) == set(user_ids), "Avatar checklist incomplete")
@@ -213,7 +216,7 @@ def media_plan(rows, accounts, state, user_ids, post_ids):
         set(assets) == set(asset_ids(user_ids, post_ids)),
         "Missing or unexpected cloud asset",
     )
-    specs = {s["slug"]: s for s in corpus()}
+    specs = {s["slug"]: s for s in corpus() if s["slug"] in post_ids}
     check(set(specs) == set(post_ids), "Article slugs differ from fixture")
     plan = []
 
@@ -380,7 +383,9 @@ def check_local(local):
         ON m.object_key = a.asset_key WHERE a.asset_key IS NULL OR OCTET_LENGTH(a.payload) <> m.byte_size
         OR SHA2(a.payload,256) <> m.sha256 OR m.sha256 <> a.sha256""",
     )[0]["n"]
-    check(bad == 0 and counts["demo_media"] == 82, "Media verification failed")
+    expected_media = counts["demo_accounts"] + 2 * counts["demo_posts"]
+    check(bad == 0 and counts["demo_media"] == counts["demo_community_asset"] == expected_media,
+          "Media verification failed")
     return counts
 
 
@@ -447,7 +452,7 @@ def dump(local, rows, schema, work, args):
 
 
 def restore(local, snapshot, args):
-    target = new_schema(local, "zhiguang_demo_restore_20261207")
+    target = new_schema(local, "zhiguang_demo_restore_" + datetime.now().strftime("%Y%m%d"))
     with (
         gzip.open(snapshot, "rb") as data,
         subprocess.Popen(
@@ -511,7 +516,7 @@ def main():
         rows["demo_interactions"] = edges
         with ThreadPoolExecutor(max_workers=6) as pool:
             rows["demo_media"] = list(pool.map(verify_media, plan))
-        name = new_schema(local, SCHEMA_DEFAULT)
+        name = new_schema(local, "zhiguang_demo_backup_" + datetime.now().strftime("%Y%m%d"))
         for table in SOURCE_TABLES:
             execute(local, ddl[table])
         for table, definition in LOCAL_DDL.items():
