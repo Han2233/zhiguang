@@ -3,11 +3,12 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { ProfileIcon, RefreshIcon, ChevronIcon } from "@/components/icons/Icon";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/services/apiClient";
-import { commentsFor, type CommentDraft, type PostComment } from "@/services/comments";
+import { commentsFor, type CommentDraft, type CommentPath, type PostComment } from "@/services/comments";
+import DiscussionSummary from "./DiscussionSummary";
 import CommentComposer from "./CommentComposer";
 import CommentRow, { CommentAvatar } from "./CommentRow";
 import { LightMark } from "./AssistantChat";
-import { applyPath, awaitingAnswers, commentAnchor, firstPage, moreComments, posted, removed, type Discussion, type Thread } from "./discussion";
+import { applyPath, awaitingAnswers, commentAnchor, firstPage, moreComments, posted, removed, revealComment, type Discussion, type Thread } from "./discussion";
 import styles from "./ArticleDiscussion.module.css";
 
 type Props = {
@@ -27,6 +28,8 @@ export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }:
   const [error, setError] = useState("");
   const [replyId, setReplyId] = useState("");
   const [highlight, setHighlight] = useState("");
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [summaryTarget, setSummaryTarget] = useState("");
   const [jump, setJump] = useState("");
   const [refresh, setRefresh] = useState(0);
   const session = useRef<AbortController>();
@@ -45,6 +48,7 @@ export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }:
     const load = async () => {
       if (signal.aborted) return;
       setPending("start");
+      closeSummary();
       setError("");
       setHighlight("");
       try {
@@ -119,9 +123,21 @@ export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }:
     const element = document.getElementById(jump);
     if (!element) return;
     if (!element.contains(document.activeElement)) element.focus({ preventScroll: true });
-    element.scrollIntoView({ block: jump === "comments" ? "start" : "center" });
+    element.scrollIntoView({ block: jump === "comments" || jump === "discussion-summary" ? "start" : "center" });
     setJump("");
   }, [jump, reading]);
+
+  function closeSummary() {
+    setSummaryOpen(false);
+    setSummaryTarget("");
+  }
+
+  function reveal(path: CommentPath) {
+    setState(current => current && revealComment(current, path));
+    setHighlight(path.target.id);
+    setSummaryTarget(path.target.id);
+    setJump("comment-" + path.target.id);
+  }
 
   function reply(id: string) {
     if (id && !tokens) return navigate("/login", { state: { from: pathname + search + "#reply=" + id } });
@@ -163,6 +179,7 @@ export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }:
     return change("send", async (signal, current) => {
       const comment = await api.publish(draft, signal);
       if (signal.aborted) return;
+      closeSummary();
       setState(posted(current, comment));
       if (comment.parentId) setReplyId("");
       setHighlight(comment.id);
@@ -174,6 +191,7 @@ export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }:
     return change("delete", async (signal, current) => {
       await api.remove(comment.id, signal);
       if (signal.aborted) return;
+      closeSummary();
       const next = removed(current, comment);
       setState(next);
       if (replyId === comment.id) setReplyId("");
@@ -205,7 +223,7 @@ export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }:
   }
 
   async function toggleAssistant() {
-    if (enabled && !window.confirm("关闭本篇 @知光？正在生成的回复也会停止。")) return;
+    if (enabled && !window.confirm("关闭本篇 @知光 和评论总结？正在生成的回复也会停止。")) return;
     try {
       await change("setting", async (signal, current) => {
         await api.setEnabled(!enabled, signal);
@@ -227,6 +245,7 @@ export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }:
 
   const row = (item: PostComment, thread: Thread) => (
     <CommentRow key={item.id} item={item} postId={postId} busy={busy} selected={item.id === highlight}
+      returnToSummary={summaryTarget === item.id ? () => setJump("discussion-summary") : undefined}
       enabled={enabled && !thread.root.deleted} retry={retry} report={tokens ? report : undefined}
       hasAnswer={thread.open && thread.replies.some(reply => reply.id === item.assistantReplyId)}
       replying={replyId === item.id} reply={reply} publish={publish} remove={remove} />
@@ -236,6 +255,11 @@ export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }:
     <section id="comments" tabIndex={-1} className={styles.discussion} aria-labelledby="comments-heading">
       <header className={styles.heading}>
         <h2 id="comments-heading">评论{state && <span>{state.total}</span>}</h2>
+        {enabled && !!state?.total && <button type="button" className={styles.summarize}
+          aria-expanded={summaryOpen} aria-controls={summaryOpen ? "discussion-summary" : undefined}
+          onClick={() => summaryOpen ? closeSummary() : setSummaryOpen(true)}>
+          <LightMark />大家怎么说<ChevronIcon width={12} height={12} aria-hidden />
+        </button>}
         {isOwner && state && <button type="button" className={styles.setting} disabled={busy}
           aria-pressed={enabled} aria-label={(enabled ? "关闭" : "开启") + "本篇 @知光"}
           title={(enabled ? "关闭" : "开启") + "本篇 @知光"} onClick={toggleAssistant}>
@@ -246,6 +270,8 @@ export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }:
           <RefreshIcon width={17} height={17} aria-hidden />
         </button>
       </header>
+      {summaryOpen && enabled && !!state?.total && <DiscussionSummary postId={postId} token={tokens?.accessToken}
+        busy={busy} reveal={reveal} />}
       <div className={styles.start}>
         {tokens && user ? <>
           <CommentAvatar name={user.nickname} avatar={user.avatar} />

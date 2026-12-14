@@ -6,6 +6,8 @@ import com.tongji.comment.CommentStore.Comment;
 import com.tongji.knowpost.model.CommunitySource;
 import com.tongji.llm.rag.CommunityAnswer.Source;
 import com.tongji.llm.rag.PublicCommentAnswer.Result;
+import com.tongji.llm.rag.DiscussionWriter;
+import com.tongji.llm.rag.DiscussionWriter.Entry;
 import com.tongji.comment.CommentStore.Problem;
 import com.tongji.comment.CommentStore.Write;
 import org.h2.jdbcx.JdbcDataSource;
@@ -29,7 +31,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class CommentStoreTest {
@@ -38,6 +42,9 @@ class CommentStoreTest {
     private final AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
     private JdbcTemplate jdbc;
     private CommentStore store;
+    private DiscussionStore discussion;
+    private DiscussionSummary summaries;
+    private final DiscussionWriter writer = mock(DiscussionWriter.class);
     private CommentTasks tasks;
     private CommentAssistantControls controls;
     private final JwtService jwtService = mock(JwtService.class);
@@ -67,11 +74,14 @@ class CommentStoreTest {
         context.registerBean(JdbcTransactionManager.class, () -> new JdbcTransactionManager(dataSource));
         var json = new ObjectMapper();
         context.registerBean(CommentTasks.class, () -> new CommentTasks(jdbc, json, context));
+        context.registerBean(DiscussionStore.class, () -> new DiscussionStore(jdbc));
         context.registerBean(CommentStore.class, () -> new CommentStore(jdbc, context.getBean(CommentTasks.class), json));
         context.registerBean(CommentAssistantControls.class,
                 () -> new CommentAssistantControls(jwtService, jdbc, context.getBean(CommentStore.class)));
         context.refresh();
         store = context.getBean(CommentStore.class);
+        discussion = context.getBean(DiscussionStore.class);
+        summaries = new DiscussionSummary(discussion, writer);
         tasks = context.getBean(CommentTasks.class);
         controls = context.getBean(CommentAssistantControls.class);
     }
@@ -372,6 +382,85 @@ class CommentStoreTest {
                 Integer.class, replyId));
         store.delete(POST, id(prompt), 2L);
         assertControlStatus(HttpStatus.NOT_FOUND, () -> controls.report(POST, replyId, reader));
+    }
+
+    @Test
+    void discussionOnlyIncludesVisibleHumansFromOneArticleAndDoesNotPublish() {
+        assertEquals("empty", summaries.summarize(POST).mode());
+        create(OTHER_POST, 1, null, "另一个讨论");
+        Comment root = store.create(POST, 2L, new Write("为什么？", null, key(), true));
+        tasks.succeed(tasks.claim(), answer(POST));
+        Comment deleted = create(POST, 1, root, "撤回这句");
+        store.delete(POST, id(deleted), 1L);
+        var single = summaries.summarize(POST);
+        assertEquals("quotes", single.mode());
+        assertEquals(1, single.total());
+        assertEquals("为什么？", single.points().getFirst().sources().getFirst().quote());
+        verifyNoInteractions(writer);
+        Comment child = create(POST, 1, root, "我来补充");
+        var snapshot = discussion.read(POST);
+        assertEquals(List.of(new Entry(root.id(), root.id(), null, false, root.body()),
+                new Entry(child.id(), root.id(), root.id(), true, child.body())), snapshot.entries());
+        when(writer.summarize(snapshot.entries())).thenReturn(List.of(new DiscussionWriter.Point("author",
+                "作者有补充", List.of(new DiscussionWriter.Source(child.id(), child.body(), true)))));
+        var result = summaries.summarize(POST);
+        assertEquals("summary", result.mode());
+        assertEquals(2, result.sampled());
+        assertSame(result, summaries.summarize(POST));
+        assertEquals(3, store.list(POST, null, null, 10, null).total());
+        store.delete(POST, id(child), 1);
+        create(POST, 2, root, "新回复");
+        var replacement = summaries.summarize(POST);
+        assertEquals("quotes", replacement.mode());
+        assertEquals("新回复", replacement.points().getFirst().sources().getFirst().quote());
+    }
+
+    @Test
+    void invalidatesInFlightSummariesEvenIfAnUncitedCommentWasDeleted() {
+        var removed = create(POST, 1, null, "过期内容");
+        create(POST, 2, null, "会留下");
+        when(writer.summarize(anyList())).thenAnswer(invocation -> {
+            store.delete(POST, id(removed), 1L);
+            return List.of();
+        });
+        assertStatus(HttpStatus.CONFLICT, () -> summaries.summarize(POST));
+        assertEquals(1, summaries.summarize(POST).total());
+    }
+
+    @Test
+    void cachedDiscussionRespectsAuthorSwitchPublicationAndSourceRevision() {
+        create(POST, 1, null, "第一条");
+        create(POST, 2, null, "第二条");
+        var initial = summaries.summarize(POST);
+        var owner = token(1L, "access");
+        controls.setEnabled(POST, false, owner);
+        assertStatus(HttpStatus.NOT_FOUND, () -> summaries.summarize(POST));
+        controls.setEnabled(POST, true, owner);
+        jdbc.update("UPDATE know_posts SET visible='private' WHERE id=?", POST);
+        assertStatus(HttpStatus.NOT_FOUND, () -> summaries.summarize(POST));
+        jdbc.update("UPDATE know_posts SET visible='public',status='draft' WHERE id=?", POST);
+        assertStatus(HttpStatus.NOT_FOUND, () -> summaries.summarize(POST));
+        jdbc.update("UPDATE know_posts SET status='published' WHERE id=?", POST);
+        jdbc.update("INSERT INTO know_post_feed_versions VALUES (?,1)", "source:" + POST);
+        assertNotSame(initial, summaries.summarize(POST));
+    }
+
+    @Test
+    void busyDiscussionIncludesOlderAndNewerThreadsQuestionsDissentAndAuthorWithinBudget() {
+        var old = create(POST, 2, null, "第一楼？");
+        for (int i = 0; i < 41; i++) create(POST, 2, old, "重复意见");
+        var dissent = create(POST, 2, old, "不过我实际遇到了相反的情况");
+        var clarification = create(POST, 1, dissent, "我会这样处理");
+        for (int i = 0; i < 44; i++) create(POST, 2, old, "留言" + i + "哈".repeat(320));
+        var recent = create(POST, 2, null, "新楼");
+        var sample = discussion.read(POST);
+        assertEquals(89, sample.version().total());
+        var rows = sample.entries();
+        assertTrue(rows.size() <= 40);
+        assertTrue(rows.stream().mapToInt(e -> e.body().length()).sum() <= 8000);
+        assertTrue(rows.stream().map(Entry::id).toList().containsAll(
+                List.of(old.id(), dissent.id(), clarification.id(), recent.id())));
+        assertEquals(1, rows.stream().filter(e -> e.body().equals("重复意见")).count());
     }
 
     private Jwt token(long userId, String type) {

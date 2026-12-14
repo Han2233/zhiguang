@@ -26,6 +26,14 @@ export type CommentPath = {
   root: PostComment; parent?: PostComment | null; target: PostComment;
   total?: number; assistantReply?: PostComment | null;
 };
+export type DiscussionSource = { id: string; quote: string; isAuthor: boolean };
+export type DiscussionDigest = {
+  total: number;
+  sampled: number;
+  generatedAt: string;
+  mode: "summary" | "quotes" | "empty";
+  points: { kind: "author" | "reader" | "question" | "contrast"; text: string; sources: DiscussionSource[] }[];
+};
 export type CommentDraft = { body: string; parentId?: string; requestId: string; askAssistant?: true };
 
 // A retry after a lost response must send the same key and exactly the same content.
@@ -46,6 +54,9 @@ export function commentsFor(postId: string, token?: string) {
       if (rootId) params.set("rootId", rootId);
       if (cursor) params.set("cursor", cursor);
       return apiFetch<CommentPage>(path + "?" + params, { accessToken, signal });
+    },
+    summary(signal: AbortSignal) {
+      return apiFetch<DiscussionDigest>(path + "/summary", { method: "POST", accessToken, signal });
     },
     locate(id: string, signal: AbortSignal) {
       return apiFetch<CommentPath>(path + "/" + encodeURIComponent(id), { accessToken, signal });

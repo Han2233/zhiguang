@@ -58,6 +58,8 @@ public class SecurityConfig {
                         // 公开文章的评论读接口允许游客，写操作仍需要认证。
                         .requestMatchers(org.springframework.http.HttpMethod.GET,
                                 "/api/v1/knowposts/*/comments", "/api/v1/knowposts/*/comments/*").permitAll()
+                        // 仅按需读取公开讨论总结，不创建或修改评论。
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/knowposts/*/comments/summary").permitAll()
                         // 知文详情页 RAG 问答（SSE 流式输出）允许匿名访问
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/knowposts/*/qa/stream").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/knowposts/*/qa/answer").permitAll()

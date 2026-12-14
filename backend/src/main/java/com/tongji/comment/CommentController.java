@@ -40,6 +40,7 @@ public class CommentController {
     private static final Pattern REQUEST_ID = Pattern.compile("[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private static final Set<String> WRITE_FIELDS = Set.of("body", "parentId", "requestId", "askAssistant");
     private final CommentStore store;
+    private final DiscussionSummary discussion;
     private final JwtService jwtService;
     private final ObjectMapper json;
 
@@ -64,6 +65,11 @@ public class CommentController {
     ResponseEntity<Comment> create(@PathVariable("postId") String postId, HttpServletRequest request,
                                    @AuthenticationPrincipal Jwt jwt) {
         return response(store.create(id(postId), author(jwt), read(request)));
+    }
+
+    @PostMapping("/summary")
+    ResponseEntity<DiscussionSummary.Result> summary(@PathVariable("postId") String postId) {
+        return response(discussion.summarize(id(postId)));
     }
 
     @PostMapping("/{id}/retry")

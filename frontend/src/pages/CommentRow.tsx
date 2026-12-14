@@ -25,13 +25,14 @@ type Props = {
   report?: (item: PostComment) => Promise<void>;
   busy: boolean;
   selected: boolean;
+  returnToSummary?: () => void;
   replying: boolean;
   reply: (id: string) => void;
   publish: (draft: CommentDraft) => Promise<void>;
   remove: (item: PostComment) => Promise<void>;
 };
 
-export default function CommentRow({ item, postId, busy, selected, replying, reply, publish, remove,
+export default function CommentRow({ item, postId, busy, selected, returnToSummary, replying, reply, publish, remove,
   enabled, hasAnswer, retry, report }: Props) {
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState("");
@@ -125,6 +126,7 @@ export default function CommentRow({ item, postId, busy, selected, replying, rep
             }}>{replying ? "收起" : "回复"}</button>
             {item.assistantReplyId && !hasAnswer &&
               <Link className={styles.tag} to={"#comment=" + item.assistantReplyId}>查看知光回复</Link>}
+            {returnToSummary && <button type="button" className={styles.tag} onClick={returnToSummary}>返回总结</button>}
             {item.assistant && <button type="button" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
               {folded ? "展开回答" : "收起回答"}
             </button>}

@@ -27,9 +27,10 @@ class CommentControllerTest {
     private static final String KEY = "12345678-1234-1234-1234-123456789abc";
     private static final String VALID = "{\"requestId\":\"" + KEY + "\",\"body\":\" 谢谢补充 \"}";
     private final CommentStore store = mock(CommentStore.class);
+    private final DiscussionSummary discussion = mock(DiscussionSummary.class);
     private final JwtService tokens = mock(JwtService.class);
     private final ObjectMapper json = new ObjectMapper();
-    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new CommentController(store, tokens, json))
+    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new CommentController(store, discussion, tokens, json))
             .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
 
     @AfterEach
@@ -48,6 +49,19 @@ class CommentControllerTest {
         mvc.perform(get(COMMENTS).param("limit", "0")).andExpect(status().isBadRequest());
         verify(store).list(POST, null, null, 10, null);
         verifyNoMoreInteractions(store);
+    }
+
+    @Test
+    void guestSummaryUsesThePublicPostOnlyAndDoesNotStoreResponses() throws Exception {
+        when(discussion.summarize(POST)).thenReturn(
+                new DiscussionSummary.Result(0, 0, "2026-12-15T00:00:00Z", "empty", List.of()));
+        mvc.perform(post(COMMENTS + "/summary")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.mode").value("empty"))
+                .andExpect(jsonPath("$.points").isEmpty());
+        mvc.perform(post("/api/v1/knowposts/0/comments/summary")).andExpect(status().isBadRequest());
+        verify(discussion).summarize(POST);
+        verifyNoMoreInteractions(discussion, store, tokens);
     }
 
     @Test

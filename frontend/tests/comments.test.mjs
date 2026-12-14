@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { commentDraft, commentsFor } from "../src/services/comments.ts";
-import { commentAnchor, firstPage, moreComments, posted, removed } from "../src/pages/discussion.ts";
+import { commentAnchor, firstPage, matchesSource, moreComments, posted, removed, revealComment } from "../src/pages/discussion.ts";
 
 const root = { id: "9007199254740993", rootId: "9007199254740993", authorName: "林序", authorId: "11",
   body: "第一次借书", createdAt: "2026-12-15T00:35:00Z", replyCount: 3, deleted: false, mine: true, isAuthor: true };
@@ -94,4 +94,44 @@ test("guest reads omit credentials, login writes contain no author and all paths
   assert.deepEqual(JSON.parse(requests[2].body), { body: "读到了", parentId: one.id, requestId: draft.requestId });
   assert.equal(requests[3].method, "DELETE");
   assert.equal(requests[3].url, base + "/" + three.id);
+});
+
+test("summaries fetch on demand without passing comment text, credentials or IDs for a guest", async t => {
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push({ url, ...options });
+    return Response.json({ mode: "empty", total: 0, sampled: 0, points: [] });
+  });
+  const api = commentsFor("388302262587494400");
+  const { signal } = new AbortController();
+  assert.equal(requests.length, 0);
+  assert.equal((await api.summary(signal)).mode, "empty");
+  assert.equal(requests.length, 1);
+  const [request] = requests;
+  assert.equal(request.url, "/api/v1/knowposts/388302262587494400/comments/summary");
+  assert.equal(request.method, "POST");
+  assert.equal(request.body, undefined);
+  assert.equal(request.headers.Authorization, undefined);
+  assert.equal(request.signal, signal);
+});
+
+test("summary citations require a matching live human comment, quote and author role", () => {
+  const target = { ...three, body: "如果已经归还，就不用再改了。" };
+  const ref = { id: target.id, quote: "不用再改", isAuthor: false };
+  assert.ok(matchesSource({ root, target }, ref));
+  for (const patch of [{ id: two.id }, { body: "别的内容" }, { isAuthor: true }, { assistant: true }, { deleted: true }]) {
+    assert.equal(matchesSource({ root, target: { ...target, ...patch } }, ref), false);
+  }
+});
+
+test("revealing a summary source preserves existing threads, paging and older loaded replies", () => {
+  const state = moreComments(firstPage({ ...page, items: [later, root] }), { items: [one], total: 5, nextCursor: "more" }, root.id);
+  const focused = revealComment(state, { root, parent: two, target: three });
+  assert.equal(focused.threads[0], state.threads[0]);
+  assert.equal(focused.threads[1].cursor, "more");
+  assert.deepEqual(focused.threads[1].replies.map(r => r.id), [one.id, two.id, three.id]);
+  const fromOffPage = revealComment(firstPage(page), { root, parent: two, target: three });
+  assert.equal(fromOffPage.threads[0].open, true);
+  assert.deepEqual(fromOffPage.threads.map(t => t.root.id), [root.id, later.id]);
+  assert.equal(fromOffPage.cursor, "older");
 });

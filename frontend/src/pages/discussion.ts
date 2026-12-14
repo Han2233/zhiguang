@@ -1,4 +1,4 @@
-import type { CommentPage, CommentPath, PostComment } from "../services/comments";
+import type { CommentPage, CommentPath, DiscussionSource, PostComment } from "../services/comments";
 
 export type Thread = {
   root: PostComment;
@@ -34,6 +34,22 @@ export function applyPath(state: Discussion, path: CommentPath): Discussion {
     return { ...item, root, replies, open: item.open || !!assistantReply };
   });
   return { ...state, threads, total: path.total ?? state.total };
+}
+
+// Resolve the source against a fresh path. Keep drafts, loaded pages and open
+// threads in place even if the cited thread is beyond the current page.
+export function matchesSource(path: CommentPath, source: DiscussionSource) {
+  const { target } = path;
+  return target.id === source.id && !target.assistant && !target.deleted && target.isAuthor === source.isAuthor
+    && !!source.quote && !!target.body?.includes(source.quote);
+}
+
+export function revealComment(state: Discussion, path: CommentPath): Discussion {
+  const { root, target } = path;
+  const found = state.threads.some(row => row.root.id === root.id);
+  const threads = found ? state.threads : [thread(root), ...state.threads];
+  return applyPath({ ...state, threads: threads.map(row =>
+    row.root.id === root.id && root.id !== target.id ? { ...row, open: true } : row) }, path);
 }
 
 export function awaitingAnswers(state?: Discussion): string[] {
