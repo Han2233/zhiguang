@@ -1,11 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from "react";
 import { CreateIcon } from "@/components/icons/Icon";
-import { getBaseUrl } from "@/services/apiClient";
+import { ApiError, getBaseUrl } from "@/services/apiClient";
 import { computeSha256 } from "@/services/knowpostService";
 import { answerError, ArticleAnswerError, readArticleAnswer, type ArticleClaim, type ArticleAnswerEvent } from "@/services/articleAnswer";
 import { ChatBookmark } from "./ChatBookmark";
 import { chatMessage, openChat } from "@/services/chatArchive";
-import { readingChat, recoverReading, type Bookmark, type SavedChat } from "./savedChats";
+import { SavedChatError, readingChat, recoverReading, type Bookmark, type SavedChat } from "./savedChats";
+import { commentsFor, type CommentPath, type PostComment } from "@/services/comments";
+import { focusReference, readingHistory, sameFocus, type Attachment } from "./readingFocus";
+import AskSelection from "./AskSelection";
+import ReadingReference from "./ReadingReference";
 import { displayAnswer } from "./liveAnswer";
 import { sourceTargets } from "./articleSource";
 import { numberCitations, quotePreview } from "./chatCitations";
@@ -13,7 +17,17 @@ import { ChatComposer, ChatExchange, ChatHeading } from "./AssistantChat";
 import chat from "./AssistantChat.module.css";
 import styles from "./CourseDetailPage.module.css";
 
+export type ReadingActions = { askComment: (item: PostComment) => void; revokeComment: (id?: string) => void };
+
+function commentContext({ target }: CommentPath, id: string) {
+  if (target.id !== id || target.deleted || target.assistant || !target.body) {
+    throw new SavedChatError("引用的评论已不可用，暂时无法打开对话。");
+  }
+  return { kind: "comment" as const, id, body: target.body };
+}
+
 type Answer = {
+  focus?: Attachment;
   id: number;
   question: string;
   phase: "loading" | "done" | "error" | "stopped";
@@ -25,6 +39,8 @@ type Answer = {
   pendingText?: string;
 };
 type Props = {
+  actions: Ref<ReadingActions>;
+  revealComment: (path: CommentPath) => void;
   accessToken?: string;
   id: string;
   articleTitle: string;
@@ -35,7 +51,9 @@ type Props = {
   reload: (question: string) => void;
 };
 
-export default function ArticleCompanion({ accessToken, id, articleTitle, savedId, source, article, initialQuestion, reload }: Props) {
+export default function ArticleCompanion({ actions, revealComment, accessToken, id, articleTitle, savedId, source, article, initialQuestion, reload }: Props) {
+  const [focus, setFocus] = useState<Attachment>();
+  const locateRun = useRef<AbortController>();
   const [draft, setDraft] = useState(initialQuestion);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [bookmark, setBookmark] = useState<Bookmark | null>(null);
@@ -56,6 +74,7 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
   const excerptsOnly = source.length > 8000 && source.replace(/\r\n/g, "\n").length > 8000;
 
   function forgetSource() {
+    locateRun.current?.abort();
     for (const node of highlighted.current) {
       node.removeAttribute("data-cited");
       node.removeAttribute("tabindex");
@@ -86,7 +105,68 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
     }
   }, [answer]);
 
-  function showSource(turnId: number, claim: ArticleClaim, index: number, button: HTMLButtonElement) {
+  function attach(next?: Attachment) {
+    forgetSource();
+    setCited(null);
+    setOpenError("");
+    setFocus(next);
+    window.requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      const bounds = input.getBoundingClientRect();
+      if (bounds.top < 120 || bounds.bottom > window.innerHeight - 90 || window.matchMedia?.("(max-width: 940px)").matches) {
+        input.scrollIntoView({ block: "center" });
+      }
+    });
+  }
+
+  function revokeComment(commentId?: string) {
+    const affected = (item?: Attachment) => item?.kind === "comment" && (!commentId || item.id === commentId);
+    const current = affected(answer?.focus);
+    if (!current && !affected(focus) && !history.some(turn => affected(turn.focus))) return;
+    if (affected(focus)) setFocus(undefined);
+    if (current) {
+      controller.current?.abort();
+      controller.current = null;
+      setAnswer(null);
+    }
+    forgetSource();
+    setCited(null);
+    setHistory(turns => turns.filter(turn => !affected(turn.focus)));
+    setBookmark(null);
+    setOpenError("这条评论已不可见，请选另一条评论。");
+  }
+
+  useImperativeHandle(actions, () => ({
+    askComment(item) {
+      if (!item.assistant && !item.deleted && item.body) attach({ kind: "comment", id: item.id, body: item.body });
+    },
+    revokeComment
+  }));
+
+  async function visitFocus(target: Attachment, button: HTMLButtonElement, turnId = 0) {
+    if (target.kind === "selection") return showSource(turnId, target, -1, button);
+    forgetSource();
+    setCited(null);
+    const run = new AbortController();
+    locateRun.current = run;
+    try {
+      const path = await commentsFor(id, accessToken).locate(target.id, run.signal);
+      if (run.signal.aborted) return;
+      if (commentContext(path, target.id).body !== target.body) throw new SavedChatError("原评论已更新。");
+      returnTo.current = button;
+      setCited({ turnId, index: -1 });
+      setOpenError("");
+      revealComment(path);
+    } catch (error) {
+      if (run.signal.aborted) return;
+      if (error instanceof SavedChatError || (error instanceof ApiError && error.status === 404)) revokeComment(target.id);
+      else setOpenError("暂时无法定位原评论。");
+    }
+  }
+
+  function showSource(turnId: number, claim: Pick<ArticleClaim, "line" | "endLine">, index: number, button: HTMLButtonElement) {
     forgetSource();
     const nodes = sourceTargets(article.current, claim.line, claim.endLine);
     if (!nodes.length) return;
@@ -116,7 +196,27 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
   async function restore(data: SavedChat, signal: AbortSignal) {
     const hash = await computeSha256(new Blob([source]));
     if (signal.aborted) return;
-    const saved: Answer[] = recoverReading(data, hash, source).map(turn => ({
+    const recovered = recoverReading(data, hash, source);
+    const api = commentsFor(id, accessToken);
+    // Account bookmarks already passed server-side checks. Local bookmarks have not.
+    if (!accessToken && recovered.some(turn => turn.focus?.kind === "comment") &&
+        (await api.page(signal)).assistantEnabled === false) {
+      throw new SavedChatError("本篇已关闭评论助手，暂时无法打开对话。");
+    }
+    const comments = new Map<string, Attachment>();
+    for (const { focus } of recovered) {
+      if (focus?.kind !== "comment" || comments.has(focus.id)) continue;
+      const path = await api.locate(focus.id, signal).catch(error => {
+        if (error instanceof ApiError && error.status === 404) {
+          throw new SavedChatError("引用的评论已不可用，暂时无法打开对话。");
+        }
+        throw error;
+      });
+      if (signal.aborted) return;
+      comments.set(focus.id, commentContext(path, focus.id));
+    }
+    const saved: Answer[] = recovered.map(turn => ({
+      focus: turn.focus?.kind === "comment" ? comments.get(turn.focus.id) : turn.focus,
       id: ++nextTurn.current, question: turn.question, phase: "done", claims: turn.claims.map(withPreview),
       insufficient: !!turn.insufficient, explanation: turn.explanation, message: turn.insufficient ?? ""
     }));
@@ -127,6 +227,7 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
     setDraft("");
     setHistory(saved.slice(0, -1));
     setAnswer(saved.at(-1)!);
+    setFocus(saved.at(-1)?.focus);
   }
 
   useEffect(() => {
@@ -152,7 +253,7 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
     return () => run.abort();
   }, [savedId, id, source]);
 
-  async function ask(input: string) {
+  async function ask(input: string, target: Attachment | undefined = focus) {
     const question = input.trim();
     if (!question || question.length > 400 || controller.current || opening) return;
     setOpenError("");
@@ -164,18 +265,18 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
     if (question === draft.trim()) setDraft("");
     const turnId = ++nextTurn.current;
     followLatest.current = true;
-    const prior = (answer?.phase === "done" ? [...history, answer] : history).map(turn => turn.question);
-    const previousQuestions = prior.length > 3 ? [prior[0], ...prior.slice(-2)] : prior;
+    const previousQuestions = readingHistory(answer?.phase === "done" ? [...history, answer] : history, target);
+    setFocus(target);
     if (answer?.phase === "done") setHistory(previous => [...previous, answer]);
-    setAnswer({ id: turnId, question, phase: "loading", claims: [], message: "正在读取原文…" });
+    setAnswer({ id: turnId, question, focus: target, phase: "loading", claims: [], message: "正在读取原文…" });
     try {
       const contentSha256 = await computeSha256(new Blob([source]));
       if (signal.aborted) return;
       sourceHash.current = contentSha256;
       const response = await fetch(getBaseUrl() + "/api/v1/knowposts/" + encodeURIComponent(id) + "/qa/answer?streamText=true", {
         method: "POST", credentials: "omit", signal,
-        headers: { "Accept": "text/event-stream", "Content-Type": "application/json" },
-        body: JSON.stringify({ question, contentSha256, ...(previousQuestions.length ? { previousQuestions } : {}) })
+        headers: { "Accept": "text/event-stream, application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ question, contentSha256, focus: focusReference(target), ...(previousQuestions.length ? { previousQuestions } : {}) })
       });
       if (!response.ok) {
         const data = await response.json().catch(() => null);
@@ -211,8 +312,17 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
       forgetSource();
       setCited(null);
       const reason = error instanceof ArticleAnswerError ? error : new ArticleAnswerError("连接暂时不可用，请重试。");
-      if (reason.refresh) { setHistory([]); setBookmark(null); }
-      setAnswer({ id: turnId, question, phase: "error", claims: [], message: reason.message, refresh: reason.refresh });
+      if (reason.lostFocus) {
+        if (target?.kind === "comment") setHistory(turns => turns.filter(turn => !sameFocus(target, turn.focus)));
+        setBookmark(null);
+        setFocus(current => sameFocus(current, target) ? undefined : current);
+        setAnswer(null);
+        setDraft(current => current || question);
+        setOpenError(reason.message);
+        return;
+      }
+      if (reason.refresh) { setHistory([]); setBookmark(null); setFocus(undefined); }
+      setAnswer({ id: turnId, question, focus: reason.refresh ? undefined : target, phase: "error", claims: [], message: reason.message, refresh: reason.refresh });
     } finally {
       if (controller.current === run) controller.current = null;
     }
@@ -232,6 +342,8 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
     forgetSource();
     setCited(null);
     setHistory([]);
+    setFocus(undefined);
+    setOpenError("");
     setBookmark(null);
     setAnswer(null);
     setDraft("");
@@ -242,12 +354,13 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
   return (
     <aside id="article-companion" tabIndex={-1} aria-labelledby="companion-title"
       className={chat.chat + " " + chat.companion}>
+      {!opening && <AskSelection article={article} source={source} onAsk={attach} />}
       <ChatHeading id="companion-title" title="文章伴读">
         <div className={styles.tools}>
           <button type="button" className={styles.quickAsk} disabled={loading || opening}
-            title={excerptsOnly ? "长文仅读取相关选段" : "总结本文要点"}
-            onClick={() => void ask(excerptsOnly ? "选段中的要点是什么？" : "这篇文章的要点是什么？")}>
-            {excerptsOnly ? "读选段" : "读这篇"}
+            title={focus ? "解释这段引用" : excerptsOnly ? "长文仅读取相关选段" : "总结本文要点"}
+            onClick={() => void ask(focus ? "这是什么意思？" : excerptsOnly ? "选段中的要点是什么？" : "这篇文章的要点是什么？")}>
+            {focus ? "解释一下" : excerptsOnly ? "读选段" : "读这篇"}
           </button>
           <ChatBookmark accessToken={accessToken} postId={id} bookmark={bookmark} setBookmark={setBookmark}
             count={history.length + (answer?.phase === "done" ? 1 : 0)} disabled={loading || opening}
@@ -261,7 +374,7 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
         onScroll={({ currentTarget: el }) => {
           followLatest.current = el.scrollHeight - el.clientHeight - el.scrollTop < 28;
         }}>
-        {turns.map(turn => {
+        {turns.map((turn, position) => {
           const citations = numberCitations({
             claims: turn.claims.map(claim => ({ text: claim.text, citations: [claim] }))
           });
@@ -269,6 +382,8 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
           const message = waiting ? "" : turn.message || (turn.claims.length || turn.explanation ? "" : "这次未返回可核对的结论。");
           return (
             <ChatExchange key={turn.id} question={turn.question} {...citations}
+              questionContext={turn.focus && !sameFocus(turn.focus, turns[position - 1]?.focus) &&
+                <ReadingReference focus={turn.focus} open={button => void visitFocus(turn.focus!, button, turn.id)} />}
               pendingText={turn.pendingText}
               progress={waiting ? turn.message || "正在核对原句…" : undefined}
               selectedIndex={cited?.turnId === turn.id ? cited.index : null}
@@ -277,7 +392,7 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
               {message && <p role={turn.phase === "error" ? "alert" : "status"}>{message}</p>}
               {(turn.phase === "error" || turn.phase === "stopped") &&
                 <button className={styles.retry} type="button"
-                  onClick={() => turn.refresh ? reload(turn.question) : void ask(turn.question)}>
+                  onClick={() => turn.refresh ? reload(turn.question) : void ask(turn.question, turn.focus)}>
                   {turn.refresh ? "重新载入正文" : "重新提问"}
                 </button>}
             </ChatExchange>
@@ -287,9 +402,11 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
       {opening && <p role="status" className={chat.restore}>正在核对原文…</p>}
       {openError && <p role="alert" className={chat.restore}>{openError}</p>}
       <ChatComposer id="article-question" inputRef={inputRef} draft={draft} setDraft={setDraft}
-        placeholder={excerptsOnly ? "问问相关选段…" : "问问这篇文章…"}
-        busy={loading || opening} onSubmit={() => void ask(draft)} onStop={loading ? stop : undefined} />
-      {cited && <button className={styles.returnAnswer} type="button" onClick={backToAnswer}>返回回答 ↑</button>}
+        placeholder={focus?.kind === "comment" ? "问问这条评论…" : focus ? "问问这段话…" : excerptsOnly ? "问问相关选段…" : "问问这篇文章…"}
+        busy={loading || opening} onSubmit={() => void ask(draft)} onStop={loading ? stop : undefined}>
+        {focus && <ReadingReference focus={focus} open={button => void visitFocus(focus, button)} remove={() => attach()} />}
+      </ChatComposer>
+      {cited && <button className={styles.returnAnswer} type="button" onClick={backToAnswer}>{cited.turnId ? "返回回答" : "返回提问"} ↑</button>}
     </aside>
   );
 }

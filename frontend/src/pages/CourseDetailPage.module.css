@@ -99,3 +99,7 @@
   .searchReturn, .commentSource { bottom:calc(72px + env(safe-area-inset-bottom)); }
   .reader:has(.markdown [data-cited]) ~ :is(.searchReturn, .commentSource) { bottom:calc(119px + env(safe-area-inset-bottom)); }
 }
+@media (min-width: 941px) {
+  /* Keep the companion alongside the discussion, including long reply threads. */
+  .reader > aside { grid-column: 2; grid-row: 1 / 3; }
+}

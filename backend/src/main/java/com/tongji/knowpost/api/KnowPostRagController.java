@@ -1,8 +1,10 @@
 package com.tongji.knowpost.api;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.tongji.llm.rag.RagIndexService;
 import com.tongji.llm.rag.RagQueryService;
 import com.tongji.llm.rag.ReadingEvent;
+import com.tongji.llm.rag.ReadingFocus;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -25,14 +27,15 @@ public class KnowPostRagController {
 
     public record ReadingRequest(@NotBlank @Size(max = 400) String question,
                                  @NotBlank @Pattern(regexp = "(?i)[a-f0-9]{64}") String contentSha256,
-                                 @Size(max = 3) List<@NotBlank @Size(max = 400) String> previousQuestions) {}
+                                 @Size(max = 3) List<@NotBlank @Size(max = 400) String> previousQuestions,
+                                 JsonNode focus) {}
 
     @PostMapping(value = "/{id}/qa/answer", produces = MediaType.TEXT_EVENT_STREAM_VALUE,
             consumes = MediaType.APPLICATION_JSON_VALUE)
     public Flux<ReadingEvent> answer(@PathVariable("id") long id, @Valid @RequestBody ReadingRequest body,
                                      @RequestParam(name = "streamText", defaultValue = "false") boolean streamText) {
         return ragQueryService.answer(id, body.question(), body.contentSha256(), 5, 2048, streamText,
-                body.previousQuestions() == null ? List.of() : body.previousQuestions());
+                body.previousQuestions() == null ? List.of() : body.previousQuestions(), ReadingFocus.parse(body.focus()));
     }
 
     /**

@@ -20,6 +20,7 @@ export function chatMessage(error: unknown, fallback: string) {
     if (error.status === 401 || error.status === 403) return "登录已失效，请重新登录。";
     if (error.status === 404) return "对话已被删除或无法访问。";
     if (error.status === 409) return error.message.includes("500") ? "对话已达上限，请先删除不需要的记录。" : "对话已在另一处更新，请重新打开。";
+    if (error.status === 410) return "引用的评论已不可用，暂时无法访问这条对话。";
     if (error.status === 413) return "对话太长，无法保存。";
   }
   return fallback;

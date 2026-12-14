@@ -1,5 +1,7 @@
 package com.tongji.llm.rag;
 
+import com.tongji.comment.PrivateCommentSource;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tongji.config.EsProperties;
 import com.tongji.knowpost.cache.PublicFeedRevision;
@@ -119,7 +121,7 @@ class RagPipelineTest {
         String first = json.writeValueAsString(Map.of("text", "先核对第一条。", "block", 1, "quote", lines.get(2)));
         String fifth = json.writeValueAsString(Map.of("text", "再核对第五条。", "block", 5, "quote", lines.get(14)));
         when(stream.content()).thenReturn(Flux.just(first + "\n", fifth + "\n"));
-        var query = new RagQueryService(vectors, chat, mock(RagIndexService.class), posts, revisions, reader, json);
+        var query = new RagQueryService(vectors, chat, mock(RagIndexService.class), posts, revisions, reader, json, mock(PrivateCommentSource.class));
         var events = query.answer(17, "主题", hash, 5, 1024).collectList().block();
         assertNotNull(events);
         assertEquals(List.of("progress", "claim", "claim", "done"), events.stream().map(ReadingEvent::type).toList());

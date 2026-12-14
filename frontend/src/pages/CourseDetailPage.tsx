@@ -12,7 +12,8 @@ import remarkGfm from "remark-gfm";
 import LikeFavBar from "@/components/common/LikeFavBar";
 import FollowButton from "@/components/common/FollowButton";
 
-import ArticleCompanion from "./ArticleCompanion";
+import type { CommentPath } from "@/services/comments";
+import ArticleCompanion, { type ReadingActions } from "./ArticleCompanion";
 import ArticleDiscussion from "./ArticleDiscussion";
 import CommentSource, { commentSourceAnchor } from "./CommentSource";
 import { LightMark } from "./AssistantChat";
@@ -42,6 +43,8 @@ const CourseDetail = ({ id }: { id?: string }) => {
   const [reading, setReading] = useState(false);
   const [commentCount, setCommentCount] = useState<number>();
   const sourceRef = useRef<HTMLDivElement>(null);
+  const readingActions = useRef<ReadingActions>(null);
+  const revealComment = useRef<(path: CommentPath) => void>(null);
   // 从头像 URL 推断作者 ID（示例：.../avatars/3-xxxx.jpg → 3）
   const parseAvatarUserId = (url?: string): string | undefined => {
     if (!url) return undefined;
@@ -208,10 +211,13 @@ const CourseDetail = ({ id }: { id?: string }) => {
           </div>
         </article>
         {canAsk && <ArticleCompanion key={JSON.stringify([id, body.version, owner])} accessToken={tokens?.accessToken} id={id ?? detail.id}
+          actions={readingActions} revealComment={path => revealComment.current?.(path)}
           articleTitle={detail.title} savedId={attempt === 0 ? location.state?.savedChatId : undefined} source={contentText} article={sourceRef} initialQuestion={retryQuestion}
           reload={question => { setRetryQuestion(question); setAttempt(value => value + 1); }} />}
         {detail.visible === "public" && <ArticleDiscussion key={owner ?? "guest"} postId={detail.id}
-          reading={reading} onTotal={setCommentCount}
+          reading={reading} onTotal={setCommentCount} revealRef={revealComment}
+          privateAsk={canAsk ? item => readingActions.current?.askComment(item) : undefined}
+          onRevoke={id => readingActions.current?.revokeComment(id)}
           isOwner={detail.authorId != null && user != null && String(detail.authorId) === String(user.id)} />}
       </div>
       {location.state?.savedChatId && !reading && !canAsk && !contentError &&

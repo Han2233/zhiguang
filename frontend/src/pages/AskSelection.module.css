@@ -1,0 +1,21 @@
+.ask {
+  position: fixed;
+  z-index: 24;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 11px;
+  min-height: 34px;
+  border: 1px solid #f2d7c8;
+  border-radius: 18px;
+  background: #fff6ef;
+  color: var(--color-primary-strong);
+  box-shadow: 0 3px 14px #51280720;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ask svg { width: 15px; height: 15px; }
+.ask:hover { background: #ffeadd; }

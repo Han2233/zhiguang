@@ -25,6 +25,7 @@ type Props = {
   report?: (item: PostComment) => Promise<void>;
   busy: boolean;
   selected: boolean;
+  privateAsk?: (comment: PostComment) => void;
   returnToSummary?: () => void;
   replying: boolean;
   reply: (id: string) => void;
@@ -32,7 +33,7 @@ type Props = {
   remove: (item: PostComment) => Promise<void>;
 };
 
-export default function CommentRow({ item, postId, busy, selected, returnToSummary, replying, reply, publish, remove,
+export default function CommentRow({ item, postId, busy, selected, privateAsk, returnToSummary, replying, reply, publish, remove,
   enabled, hasAnswer, retry, report }: Props) {
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState("");
@@ -124,6 +125,9 @@ export default function CommentRow({ item, postId, busy, selected, returnToSumma
               setConfirm(false);
               reply(replying ? "" : item.id);
             }}>{replying ? "收起" : "回复"}</button>
+            {!item.assistant && item.body && privateAsk &&
+              <button type="button" className={styles.privateAsk} aria-label="私下问知光" title="私下问知光"
+                disabled={busy} onClick={() => privateAsk(item)}><LightMark />私下问</button>}
             {item.assistantReplyId && !hasAnswer &&
               <Link className={styles.tag} to={"#comment=" + item.assistantReplyId}>查看知光回复</Link>}
             {returnToSummary && <button type="button" className={styles.tag} onClick={returnToSummary}>返回总结</button>}

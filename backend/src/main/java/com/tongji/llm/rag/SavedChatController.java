@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tongji.auth.token.JwtService;
+import com.tongji.comment.PrivateCommentSource;
+import com.tongji.common.exception.BusinessException;
 import com.tongji.llm.rag.SavedChatStore.Entry;
 import com.tongji.llm.rag.SavedChatStore.Problem;
 import com.tongji.llm.rag.SavedChatStore.Write;
@@ -39,6 +41,7 @@ public class SavedChatController {
     private final JwtService jwtService;
     private final SavedChatStore store;
     private final ObjectMapper json;
+    private final PrivateCommentSource comments;
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Snapshot(long updatedAt, String postId, JsonNode data) {}
@@ -51,7 +54,9 @@ public class SavedChatController {
     @GetMapping("/{id}")
     public ResponseEntity<Snapshot> get(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") String id) throws IOException {
         var stored = store.find(owner(jwt), chatId(id));
-        return privateResponse(new Snapshot(stored.updatedAt(), stored.postId(), json.readTree(stored.json())));
+        JsonNode data = json.readTree(stored.json());
+        if (stored.postId() != null) checkFocus(Long.parseLong(stored.postId()), data.path("turns"));
+        return privateResponse(new Snapshot(stored.updatedAt(), stored.postId(), data));
     }
 
     @PutMapping(value = "/{id}", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -59,7 +64,9 @@ public class SavedChatController {
                                       HttpServletRequest request) {
         long owner = owner(jwt);
         String chatId = chatId(id);
-        return privateResponse(store.put(owner, chatId, validate(read(request))));
+        Write write = validate(read(request));
+        if (write.postId() != null) checkFocus(write.postId(), write.data().path("turns"));
+        return privateResponse(store.put(owner, chatId, write));
     }
 
     @DeleteMapping("/{id}")
@@ -138,7 +145,7 @@ public class SavedChatController {
         Map<Long, Document> documents = Map.of();
         boolean general = false;
         for (JsonNode turn : turns) {
-            if (article) fields(turn, "question", "claims", "insufficient", "explanation");
+            if (article) fields(turn, "question", "claims", "insufficient", "explanation", "focus");
             else fields(turn, "question", "claims", "insufficient", "explanation", "sources");
             text(turn.path("question"), 400);
             JsonNode claims = array(turn.path("claims"), 0, 3);
@@ -172,6 +179,23 @@ public class SavedChatController {
         // A no-result search can still have manually selected articles.
         if (!documents.isEmpty() && !documents.keySet().containsAll(selection)) throw invalid();
         return new Write(postId, title, articleTitle, turns.size(), expected, data);
+    }
+
+    private void checkFocus(long postId, JsonNode turns) {
+        Set<Long> ids = new HashSet<>();
+        for (JsonNode turn : turns) {
+            if (!turn.has("focus")) continue;
+            try {
+                ReadingFocus focus = ReadingFocus.parse(turn.get("focus"));
+                if (focus == null) throw invalid();
+                if (focus instanceof ReadingFocus.Comment comment) ids.add(comment.id());
+            } catch (BusinessException malformed) {
+                throw invalid();
+            }
+        }
+        if (!ids.isEmpty() && !comments.allVisible(postId, ids)) {
+            throw new Problem(HttpStatus.GONE, "引用的评论已不可用，暂时无法访问这条对话。");
+        }
     }
 
     private record Document(long id, String version, String hash, String title, String author) {}

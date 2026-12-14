@@ -463,6 +463,34 @@ class CommentStoreTest {
         assertEquals(1, rows.stream().filter(e -> e.body().equals("重复意见")).count());
     }
 
+    @Test
+    void privateReadingCanOnlyUseLiveHumansInTheSameEnabledPublicDiscussion() {
+        var source = new PrivateCommentSource(jdbc);
+        var root = store.create(POST, 2L, new Write("请知光解释", null, key(), true));
+        tasks.succeed(tasks.claim(), answer(POST));
+        var ai = store.locate(POST, id(root), null).assistantReply();
+        var reply = create(POST, 1L, root, "作者补充");
+        var ids = java.util.Set.of(id(root), id(reply));
+        assertEquals(new PrivateCommentSource.Text(root.body(), false), source.read(POST, id(root)));
+        assertEquals(new PrivateCommentSource.Text(reply.body(), true), source.read(POST, id(reply)));
+        assertNull(source.read(POST, id(ai)));
+        assertNull(source.read(OTHER_POST, id(root)));
+        assertTrue(source.allVisible(POST, ids));
+        assertFalse(source.allVisible(OTHER_POST, ids));
+        assertFalse(source.allVisible(POST, java.util.Set.of(id(ai))));
+        var owner = token(1L, "access");
+        controls.setEnabled(POST, false, owner);
+        assertNull(source.read(POST, id(reply)));
+        assertFalse(source.allVisible(POST, ids));
+        controls.setEnabled(POST, true, owner);
+        store.delete(POST, id(reply), 1L);
+        assertFalse(source.allVisible(POST, ids));
+        assertNull(source.read(POST, id(reply)));
+        jdbc.update("UPDATE know_posts SET visible='private' WHERE id=?", POST);
+        assertNull(source.read(POST, id(root)));
+        assertFalse(source.allVisible(POST, java.util.Set.of(id(root))));
+    }
+
     private Jwt token(long userId, String type) {
         Jwt jwt = mock(Jwt.class);
         when(jwtService.extractUserId(jwt)).thenReturn(userId);

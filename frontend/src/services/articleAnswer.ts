@@ -11,13 +11,17 @@ const refreshText = "原文已更新或暂不可读，请刷新后重试。";
 
 export class ArticleAnswerError extends Error {
   refresh: boolean;
-  constructor(message: string, refresh = false) {
+  lostFocus: boolean;
+  constructor(message: string, refresh = false, lostFocus = false) {
     super(message);
     this.refresh = refresh;
+    this.lostFocus = lostFocus;
   }
 }
 
 export function answerError(status: number, message: unknown): ArticleAnswerError {
+  if (message === "这条评论已不可见，请选另一条评论。" || message === "无法核对这段划选，请重新选择。" ||
+      message === "划选或评论的请求格式有误。") return new ArticleAnswerError(message, false, true);
   if (status === 409 || message === refreshText) return new ArticleAnswerError(refreshText, true);
   if (status === 429) return new ArticleAnswerError("提问有些频繁，请稍后重试。");
   if ([401, 403, 404].includes(status)) return new ArticleAnswerError("这篇文章暂时无法公开伴读，请刷新正文。", true);

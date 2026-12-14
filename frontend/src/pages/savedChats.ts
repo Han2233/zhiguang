@@ -1,8 +1,9 @@
+import { focusReference, validFocus, type ReadingFocus } from "./readingFocus.ts";
 import { articleClaim, type ArticleClaim } from "../services/articleAnswer.ts";
 import { searchClaim, searchSource, type SearchSource } from "../services/searchAnswerEvents.ts";
 import type { SearchTurn, SelectedPost } from "./searchAssistantSession";
 
-type ReadingTurn = { question: string; claims: ArticleClaim[]; explanation?: string; insufficient?: string };
+type ReadingTurn = { focus?: ReadingFocus; question: string; claims: ArticleClaim[]; explanation?: string; insufficient?: string };
 type ReadingChat = { kind: "article"; articleTitle?: string; hash: string; turns: ReadingTurn[] };
 type SearchChat = { kind: "search"; selected: SelectedPost[]; turns: Omit<SearchTurn, "id" | "contextId">[] };
 export type SavedChat = ReadingChat | SearchChat;
@@ -25,6 +26,7 @@ export function readingChat(hash: string, turns: (Omit<ReadingTurn, "insufficien
 })[], articleTitle?: string): ReadingChat {
   return { kind: "article", hash, articleTitle, turns: turns.filter(turn => turn.phase === "done").map(turn => ({
     question: turn.question,
+    ...(turn.focus && { focus: focusReference(turn.focus) }),
     claims: turn.claims.map(({ type, text, quote, line, endLine }) => ({ type, text, quote, line, endLine })),
     explanation: turn.explanation,
     insufficient: turn.insufficient ? turn.message : undefined
@@ -55,7 +57,8 @@ export function recoverReading(data: SavedChat, hash: string, source: string): R
   const lines = source.split(/\r\n|[\r\n]/);
   return data.turns.map(turn => {
     checkTurn(turn);
-    return { question: turn.question, insufficient: turn.insufficient, explanation: turn.explanation,
+    if (turn.focus !== undefined && !validFocus(turn.focus, lines)) throw new SavedChatError("无法核对这条对话的引用。");
+    return { ...(turn.focus && { focus: focusReference(turn.focus) }), question: turn.question, insufficient: turn.insufficient, explanation: turn.explanation,
       claims: turn.claims.map(item => articleClaim(item, lines)) };
   });
 }

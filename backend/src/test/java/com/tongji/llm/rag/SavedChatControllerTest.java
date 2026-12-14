@@ -2,6 +2,7 @@ package com.tongji.llm.rag;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tongji.auth.token.JwtService;
+import com.tongji.comment.PrivateCommentSource;
 import com.tongji.common.web.GlobalExceptionHandler;
 import com.tongji.llm.rag.SavedChatStore.Entry;
 import com.tongji.llm.rag.SavedChatStore.Stored;
@@ -39,11 +40,12 @@ class SavedChatControllerTest {
     private static final String BODY = """
             {"data":%s,"postId":"%s"}
             """.formatted(DATA, POST_ID);
+    private final PrivateCommentSource comments = mock(PrivateCommentSource.class);
     private final SavedChatStore store = mock(SavedChatStore.class);
     private final JwtService jwt = mock(JwtService.class);
     private final Jwt principal = mock(Jwt.class);
     private final ObjectMapper json = new ObjectMapper();
-    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new SavedChatController(jwt, store, json))
+    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new SavedChatController(jwt, store, json, comments))
             .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
             .setControllerAdvice(new GlobalExceptionHandler()).build();
 
@@ -79,6 +81,39 @@ class SavedChatControllerTest {
                 "怎么借？", "借书", 1, 122L, parseData()))));
         mvc.perform(delete(CHAT).param("expectedUpdatedAt", "123")).andExpect(status().isNoContent());
         verify(store).delete(37L, ID, 123L);
+    }
+
+    @Test
+    void onlyAcceptsFocusReferencesAndRevokesSavedRepliesToRemovedComments() throws Exception {
+        String focus = """
+                "focus":{"kind":"comment","id":"71"},
+                """;
+        String data = DATA.replace("\"question\"", focus + "\"question\"");
+        String request = BODY.replace(DATA, data);
+        when(store.find(37L, ID)).thenReturn(new Stored(123L, POST_ID, data));
+        when(comments.allVisible(Long.parseLong(POST_ID), java.util.Set.of(71L))).thenReturn(true, true, false, false);
+        mvc.perform(put(CHAT).contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isOk());
+        mvc.perform(get(CHAT)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.turns[0].focus.id").value("71"))
+                .andExpect(jsonPath("$.data.turns[0].focus.body").doesNotExist());
+        mvc.perform(get(CHAT)).andExpect(status().isGone()).andExpect(jsonPath("$.data").doesNotExist());
+        mvc.perform(put(CHAT).contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isGone());
+        mvc.perform(put(CHAT).contentType(MediaType.APPLICATION_JSON)
+                        .content(request.replace("\"id\":\"71\"", "\"id\":\"71\",\"body\":\"伪造评论\"")))
+                .andExpect(status().isBadRequest());
+        verify(store, times(1)).put(eq(37L), eq(ID), any());
+    }
+
+    @Test
+    void savesShortSelectionsWithAnExactLineRange() throws Exception {
+        String focus = """
+                "focus":{"kind":"selection","quote":"书号","line":2,"endLine":2},
+                """;
+        String request = BODY.replace("\"question\"", focus + "\"question\"");
+        mvc.perform(put(CHAT).contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isOk());
+        mvc.perform(put(CHAT).contentType(MediaType.APPLICATION_JSON).content(request.replace("\"endLine\":2", "\"endLine\":3")))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(comments);
     }
 
     @Test

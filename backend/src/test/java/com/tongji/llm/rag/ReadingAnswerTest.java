@@ -1,6 +1,7 @@
 package com.tongji.llm.rag;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tongji.comment.PrivateCommentSource;
 import com.tongji.common.exception.BusinessException;
 import com.tongji.knowpost.cache.PublicFeedRevision;
 import com.tongji.knowpost.mapper.KnowPostMapper;
@@ -33,8 +34,9 @@ class ReadingAnswerTest {
     private final ChatClient chat = mock(ChatClient.class);
     private final ArticleBodyReader reader = mock(ArticleBodyReader.class);
     private final VectorStore vectors = mock(VectorStore.class);
+    private final PrivateCommentSource comments = mock(PrivateCommentSource.class);
     private final RagQueryService service = new RagQueryService(vectors, chat, index, posts,
-            new PublicFeedRevision(posts), reader, new ObjectMapper());
+            new PublicFeedRevision(posts), reader, new ObjectMapper(), comments);
     private final KnowPostSource article = source("published", "public", 1);
 
     private KnowPostSource source(String status, String visible, long revision) {
@@ -246,4 +248,78 @@ class ReadingAnswerTest {
         assertEquals(List.of("progress", "error"), events.stream().map(ReadingEvent::type).toList());
         assertFalse(events.toString().contains("不可见"));
     }
+    @Test
+    void selectionUsesTheExactLineAndNearbyPassagesWithoutVectorSearch() throws Exception {
+        allow();
+        String body = "# 开始\n\n" + "长文".repeat(5_000)
+                + "\n\n同一个句子。\n\n上一段提示。\n\n同一个句子。\n还有补充。";
+        String hash = ArticleBodyReader.sha256(body.getBytes(StandardCharsets.UTF_8));
+        when(reader.read("url", SHA)).thenReturn(body);
+        var request = generate(Flux.just("{\"text\":\"这段的原文。\",\"block\":1,\"quote\":\"同一个句子。\"}\n"));
+        var events = service.answer(17, "这段是什么意思？", hash, 5, 1024, false, List.of(),
+                new ReadingFocus.Selection("同一个句子。", 9, 9)).collectList().block(Duration.ofSeconds(5));
+        assertEquals(List.of("progress", "claim", "done"), events.stream().map(ReadingEvent::type).toList());
+        assertEquals(9, events.get(1).line());
+        var argument = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(request).user(argument.capture());
+        var payload = new ObjectMapper().readTree(argument.getValue());
+        assertEquals("同一个句子。", payload.path("selectedText").textValue());
+        assertTrue(payload.path("passages").toString().contains("上一段提示。"));
+        verifyNoInteractions(vectors, index, comments);
+    }
+
+    @Test
+    void mismatchedOrAmbiguousSelectionFailsBeforeGeneration() {
+        allow();
+        var absent = service.answer(17, "解释一下", SHA, 5, 1024, false, List.of(),
+                new ReadingFocus.Selection("乙五次都赶得上。", 3, 3)).collectList().block(Duration.ofSeconds(5));
+        assertEquals("error", absent.getLast().type());
+        assertTrue(absent.getLast().text().contains("划选"));
+        assertTrue(new ReadingFocus.Selection("重复", 1, 1).passages("重复，重复").isEmpty());
+        verifyNoInteractions(chat, vectors, comments);
+    }
+
+    @Test
+    void privateQuestionUsesFreshHumanCommentAndDiscardsRemovedContext() throws Exception {
+        allow();
+        var material = new PrivateCommentSource.Text("为什么要先看队伍长度？", false);
+        when(comments.read(17, 8)).thenReturn(material, material, null);
+        var request = generate(Flux.just("{\"explanation\":\"可以估计还要等多久。\"}\n"));
+        var events = service.answer(17, "为什么？", SHA, 5, 1024, false, List.of(),
+                new ReadingFocus.Comment(8)).collectList().block(Duration.ofSeconds(5));
+        assertEquals(List.of("progress", "error"), events.stream().map(ReadingEvent::type).toList());
+        assertTrue(events.getLast().text().contains("评论"));
+        var argument = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(request).user(argument.capture());
+        var payload = new ObjectMapper().readTree(argument.getValue());
+        assertEquals(material.body(), payload.path("comment").path("body").textValue());
+        assertFalse(payload.path("comment").path("isAuthor").booleanValue());
+        assertFalse(payload.path("passages").toString().contains(material.body()));
+    }
+
+    @Test
+    void focusContractRejectsMalformedFieldsAndKeepsLargeCommentIdsExact() throws Exception {
+        var json = new ObjectMapper();
+        assertEquals(new ReadingFocus.Comment(9_007_199_254_740_993L),
+                ReadingFocus.parse(json.readTree("""
+                        {"kind":"comment","id":"9007199254740993"}
+                        """)));
+        assertEquals(new ReadingFocus.Selection("第一行\n第二行", 7, 8),
+                ReadingFocus.parse(json.readTree("""
+                        {"kind":"selection","quote":"第一行\\n第二行","line":7,"endLine":8}
+                        """)));
+        for (var invalid : List.of(
+                """
+                {"kind":"comment","id":901}
+                """, """
+                {"kind":"comment","id":"9223372036854775808"}
+                """, """
+                {"kind":"comment","id":"9","body":"客户端伪造"}
+                """, """
+                {"kind":"selection","quote":"单行","line":7,"endLine":8}
+                """)) {
+            assertThrows(BusinessException.class, () -> ReadingFocus.parse(json.readTree(invalid)));
+        }
+    }
+
 }

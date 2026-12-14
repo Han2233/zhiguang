@@ -82,6 +82,7 @@ export function ChatComposer({
 type Reference = { title?: string; author?: string; quote: string; preview?: string };
 type ExchangeProps<T extends Reference> = {
   question: string;
+  questionContext?: ReactNode;
   passages: { text: string; numbers: number[] }[];
   references: T[];
   onOpen: (source: T, index: number, button: HTMLButtonElement) => void;
@@ -94,7 +95,7 @@ type ExchangeProps<T extends Reference> = {
 };
 
 export function ChatExchange<T extends Reference>({
-  question, passages, references, onOpen, disabled, selectedIndex, progress, pendingText, expandSources, children
+  question, questionContext, passages, references, onOpen, disabled, selectedIndex, progress, pendingText, expandSources, children
 }: ExchangeProps<T>) {
   function sourceButton(source: T, index: number, full: boolean) {
     const label = [source.title, (full || !source.title) && (source.preview ?? source.quote)].filter(Boolean).join("，");
@@ -108,6 +109,7 @@ export function ChatExchange<T extends Reference>({
 
   return (
     <section className={styles.exchange}>
+      {questionContext}
       <p className={styles.question} data-message="user" aria-label="我">{question}</p>
       <div className={styles.reply} data-message="assistant" aria-label="知光">
         <span className={styles.avatar}><LightMark /></span>

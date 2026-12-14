@@ -253,3 +253,11 @@
   .summarize { padding-inline: 7px; margin-left: 0; }
   .heading .setting svg { display: none; }
 }
+
+.actions .privateAsk {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  white-space: nowrap;
+}
+.privateAsk svg { width: 14px; height: 14px; color: var(--color-primary-strong); }

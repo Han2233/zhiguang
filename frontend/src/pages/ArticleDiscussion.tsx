@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ProfileIcon, RefreshIcon, ChevronIcon } from "@/components/icons/Icon";
 import { useAuth } from "@/context/AuthContext";
@@ -15,10 +15,13 @@ type Props = {
   postId: string;
   reading: boolean;
   isOwner?: boolean;
+  privateAsk?: (item: PostComment) => void;
+  onRevoke: (id?: string) => void;
+  revealRef: Ref<(path: CommentPath) => void>;
   onTotal: (total?: number) => void;
 };
 
-export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }: Props) {
+export default function ArticleDiscussion({ postId, reading, onTotal, isOwner, privateAsk, onRevoke, revealRef }: Props) {
   const { tokens, user } = useAuth();
   const { hash, pathname, search, key } = useLocation();
   const navigate = useNavigate();
@@ -132,10 +135,12 @@ export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }:
     setSummaryTarget("");
   }
 
-  function reveal(path: CommentPath) {
+  useImperativeHandle(revealRef, () => path => reveal(path, false));
+
+  function reveal(path: CommentPath, fromSummary = true) {
     setState(current => current && revealComment(current, path));
     setHighlight(path.target.id);
-    setSummaryTarget(path.target.id);
+    setSummaryTarget(fromSummary ? path.target.id : "");
     setJump("comment-" + path.target.id);
   }
 
@@ -192,6 +197,7 @@ export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }:
       await api.remove(comment.id, signal);
       if (signal.aborted) return;
       closeSummary();
+      onRevoke(comment.id);
       const next = removed(current, comment);
       setState(next);
       if (replyId === comment.id) setReplyId("");
@@ -223,11 +229,12 @@ export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }:
   }
 
   async function toggleAssistant() {
-    if (enabled && !window.confirm("关闭本篇 @知光 和评论总结？正在生成的回复也会停止。")) return;
+    if (enabled && !window.confirm("关闭本篇 @知光、私下问和评论总结？正在生成的回复也会停止。")) return;
     try {
       await change("setting", async (signal, current) => {
         await api.setEnabled(!enabled, signal);
         if (signal.aborted) return;
+        if (enabled) onRevoke();
         setState({ ...current, assistantEnabled: !enabled });
         setRefresh(n => n + 1);
       });
@@ -245,6 +252,7 @@ export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }:
 
   const row = (item: PostComment, thread: Thread) => (
     <CommentRow key={item.id} item={item} postId={postId} busy={busy} selected={item.id === highlight}
+      privateAsk={enabled ? privateAsk : undefined}
       returnToSummary={summaryTarget === item.id ? () => setJump("discussion-summary") : undefined}
       enabled={enabled && !thread.root.deleted} retry={retry} report={tokens ? report : undefined}
       hasAnswer={thread.open && thread.replies.some(reply => reply.id === item.assistantReplyId)}
