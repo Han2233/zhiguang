@@ -20,6 +20,48 @@ class ClaimLinesTest {
     }
 
     @Test
+    void conversationalTextStreamsWithoutClaimSyntaxOrPretendCitations() {
+        String row = "{\"explanation\":\"把它想成\\\"抽屉\\\"。🌿\"}\n";
+        var events = reader.decode(Flux.range(0, row.length()).map(i -> row.substring(i, i + 1)), true, true)
+                .collectList().block();
+        var answer = events.getLast();
+        assertEquals("explanation", answer.type());
+        assertNull(answer.quote());
+        assertEquals("把它想成\"抽屉\"。🌿", answer.text());
+        assertEquals(answer.text(), events.stream().filter(e -> e.type().equals("delta"))
+                .map(ReadingEvent::text).collect(Collectors.joining()));
+    }
+
+    @Test
+    void aClaimCannotBeRepackagedAsAnExplanationOrMixedWithOne() {
+        String claim = "{\"text\":\"有来源" + END + "\n";
+        String explanation = "{\"explanation\":\"生活里的例子\"}\n";
+        for (String invalid : List.of("{\"explanation\":\"作者说甲赢了。\"}",
+                "{\"explanation\":\"内容\",\"quote\":\"捏造\"}", "{\"explanation\":\"" + "长".repeat(401) + "\"}")) {
+            assertThrows(IllegalStateException.class, () ->
+                    reader.decode(Flux.just(invalid), false, true).collectList().block());
+        }
+        assertThrows(IllegalStateException.class, () -> reader.decode(Flux.just(explanation), false, false).collectList().block());
+        assertEquals(List.of("claim"), reader.decode(Flux.just(claim + explanation), true, true)
+                .map(ReadingEvent::type).collectList().block());
+        assertEquals(List.of("explanation"), reader.decode(Flux.just(explanation + claim), true, true)
+                .map(ReadingEvent::type).collectList().block());
+    }
+
+    @Test
+    void unrelatedDefinitionsLeavePassagesOutButReferencesToTheArticleKeepThem() {
+        var book = List.of("第一次输入借出 B07，书号就放进集合。");
+        String topic = "幂等是什么意思？用生活里的例子讲讲吧";
+        assertTrue(AssistantDialogue.independentDefinition(topic, List.of(), book));
+        assertTrue(AssistantDialogue.independentDefinition("那反过来呢？", List.of(topic), book));
+        assertFalse(AssistantDialogue.independentDefinition("集合是什么？", List.of(), book));
+        assertFalse(AssistantDialogue.independentDefinition("第一次输入的是什么？", List.of(), book));
+        assertFalse(AssistantDialogue.independentDefinition("原文说了什么？", List.of(topic), book));
+        assertTrue(AssistantDialogue.needsSource("这篇文章的要点是什么？"));
+        assertFalse(AssistantDialogue.standaloneQuestion("站内哪篇写过幂等？"));
+    }
+
+    @Test
     void characterBoundariesIncludingEscapesDoNotLeakSyntaxQuotesOrSplitEmoji() {
         String body = "甲说：\\\"乙\\\"。\\\\\\t\\n \\u4E2D\\uD83D\\uDE03🌿";
         String row = "  { \"text\" : \"" + body + END;

@@ -13,7 +13,7 @@ export type SearchSource = {
 
 export type SearchClaim = { text: string; citations: SearchSource[] };
 export type SearchAnswerEvent =
-  | { type: "progress" | "insufficient" | "delta"; text: string }
+  | { type: "progress" | "insufficient" | "explanation" | "delta"; text: string }
   | { type: "discard" }
   | { type: "sources"; sources: SearchSource[] }
   | ({ type: "claim" } & SearchClaim)
@@ -90,7 +90,7 @@ export async function readSearchAnswer(
 ): Promise<void> {
   let sources: SearchSource[] | null = null;
   let claims = 0;
-  let insufficient = false;
+  let terminal: "insufficient" | "explanation" | undefined;
   let draftLength = 0;
   try {
     await readSseJson(stream, value => {
@@ -102,37 +102,45 @@ export async function readSearchAnswer(
           onEvent({ type: "progress", text: string(event.text) });
           break;
         case "sources":
-          if (sources || insufficient || !Array.isArray(event.sources) || event.sources.length > 30) return invalidAnswer();
+          if (sources || terminal || !Array.isArray(event.sources) || event.sources.length > 30) return invalidAnswer();
           sources = event.sources.map(searchSource);
           onEvent({ type: "sources", sources });
           break;
         case "delta":
-          if (!sources || insufficient || claims >= 3 ||
+          if (!sources || terminal || claims >= 3 ||
               typeof event.text !== "string" || !event.text.length) return invalidAnswer();
           draftLength += event.text.length;
           if (draftLength > 4096) return invalidAnswer();
           onEvent({ type: "delta", text: event.text });
           break;
         case "discard":
+          if (terminal) return invalidAnswer();
           draftLength = 0;
           onEvent({ type: "discard" });
           break;
         case "claim": {
-          if (!sources || insufficient || claims >= 3) return invalidAnswer();
+          if (!sources || terminal || claims >= 3) return invalidAnswer();
           const claim = searchClaim(event, sources);
           claims++;
           draftLength = 0;
           onEvent({ type: "claim", ...claim });
           break;
         }
+        case "explanation": {
+          const text = string(event.text);
+          if (!sources || claims || terminal || text.length > 400 || "citations" in event) return invalidAnswer();
+          terminal = "explanation";
+          onEvent({ type: "explanation", text });
+          break;
+        }
         case "insufficient":
-          if (insufficient) return invalidAnswer();
-          insufficient = true;
+          if (terminal) return invalidAnswer();
+          terminal = "insufficient";
           onEvent({ type: "insufficient", text: string(event.text) });
           break;
         case "done":
-          if (!claims && !insufficient) return invalidAnswer();
-          if ((claims || sources?.length) && !event.contextId) return invalidAnswer();
+          if (!claims && !terminal) return invalidAnswer();
+          if ((claims || terminal === "explanation" || sources?.length) && !event.contextId) return invalidAnswer();
           onEvent({ type: "done", contextId: event.contextId == null ? undefined : string(event.contextId) });
           return true;
         default:

@@ -33,7 +33,7 @@ export async function checkSearchAnswer(contextId: string, accessToken: string, 
 }
 
 export function restoreSearchAnswer(
-  request: { sources: { postId: string; version: string; contentSha256: string }[]; questions: string[] },
+  request: { sources: { postId: string; version: string; contentSha256: string }[]; questions: string[]; general?: true },
   accessToken: string, signal: AbortSignal
 ) {
   return apiFetch<{ valid: boolean; contextId?: string }>("/api/v1/assistant/restore", {

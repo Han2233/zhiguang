@@ -3,7 +3,7 @@ import { IncompleteEventStreamError, readSseJson } from "./readSseJson.ts";
 export type ArticleClaim = { type: "claim"; text: string; quote: string; line: number; endLine: number };
 export type ArticleAnswerEvent =
   | ArticleClaim
-  | { type: "progress" | "insufficient" | "delta"; text: string }
+  | { type: "progress" | "insufficient" | "explanation" | "delta"; text: string }
   | { type: "done" | "discard" };
 
 const retryText = "暂时无法生成回答，请稍后重试。";
@@ -45,7 +45,7 @@ export async function readArticleAnswer(
 ): Promise<void> {
   const sourceLines = source.split(/\r\n|[\r\n]/);
   let claims = 0;
-  let insufficient = false;
+  let finished = false;
   let draftLength = 0;
 
   try {
@@ -58,24 +58,26 @@ export async function readArticleAnswer(
         return true;
       }
       if (type === "delta") {
-        if (insufficient || claims >= 3 || typeof text !== "string" || !text.length) return invalidAnswer();
+        if (finished || claims >= 3 || typeof text !== "string" || !text.length) return invalidAnswer();
         draftLength += text.length;
         if (draftLength > 4096) return invalidAnswer();
         onEvent({ type, text });
         return false;
       }
       if (type === "discard") {
+        if (finished) return invalidAnswer();
         draftLength = 0;
         onEvent({ type });
         return false;
       }
       if (typeof text !== "string" || !text.trim()) return invalidAnswer();
-      if (type === "progress" && !claims && !insufficient) {
+      if (type === "progress" && !claims && !finished) {
         onEvent({ type, text });
-      } else if (type === "insufficient" && !claims && !insufficient) {
-        insufficient = true;
+      } else if ((type === "insufficient" || type === "explanation") && !claims && !finished) {
+        if (type === "explanation" && (text.length > 400 || "quote" in event || "line" in event || "endLine" in event)) return invalidAnswer();
+        finished = true;
         onEvent({ type, text });
-      } else if (type === "claim" && !insufficient && claims < 3) {
+      } else if (type === "claim" && !finished && claims < 3) {
         claims++;
         draftLength = 0;
         onEvent(articleClaim(event, sourceLines));

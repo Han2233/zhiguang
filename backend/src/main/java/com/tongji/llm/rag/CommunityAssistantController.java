@@ -41,8 +41,9 @@ public class CommunityAssistantController {
     public record RestoreSource(@NotBlank @Pattern(regexp = POST_ID) String postId,
                                 @NotBlank @Pattern(regexp = SHA256) String version,
                                 @NotBlank @Pattern(regexp = SHA256) String contentSha256) {}
-    public record Restore(@NotNull @Size(min = 1, max = 5) List<@NotNull @Valid RestoreSource> sources,
-                          @NotNull @Size(min = 1, max = 8) List<@NotBlank @Size(max = 400) String> questions) {}
+    public record Restore(@NotNull @Size(max = 5) List<@NotNull @Valid RestoreSource> sources,
+                          @NotNull @Size(min = 1, max = 8) List<@NotBlank @Size(max = 400) String> questions,
+                          Boolean general) {}
 
     @PostMapping(value = "/answers", produces = MediaType.TEXT_EVENT_STREAM_VALUE, consumes = MediaType.APPLICATION_JSON_VALUE)
     public Flux<CommunityAnswer> answer(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody Ask request,
@@ -69,6 +70,7 @@ public class CommunityAssistantController {
     @PostMapping(value = "/restore", consumes = MediaType.APPLICATION_JSON_VALUE)
     public Mono<Map<String, Object>> restore(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody Restore request) {
         long owner = owner(jwt);
+        if (request.sources().isEmpty() != Boolean.TRUE.equals(request.general())) throw invalid();
         List<SavedSource> sources;
         try {
             sources = request.sources().stream().map(source -> new SavedSource(

@@ -17,12 +17,13 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
-/** One model JSON line at a time. Only its leading text field is eligible for live preview. */
+/** One model JSON line at a time. Never send a citation or JSON syntax as live text. */
 final class ClaimLines<T> {
     private static final int MAX_LINE = 16_384;
     private static final int MAX_TEXT = 400;
     private static final Pattern TEXT = Pattern.compile(
             "\\A\\s*\\{\\s*(?:\"block\"\\s*:\\s*[0-9]+\\s*,\\s*)?\"text\"\\s*:\\s*\"");
+    private static final Pattern EXPLANATION = Pattern.compile("\\A\\s*\\{\\s*\"explanation\"\\s*:\\s*\"");
 
     private final ObjectReader rows;
     private final ObjectReader strings;
@@ -34,8 +35,16 @@ final class ClaimLines<T> {
     private int sent;
     private boolean textEnded;
     private boolean declined;
+    private boolean explained;
+    private final boolean allowExplanation;
 
     ClaimLines(ObjectMapper mapper, Function<JsonNode, T> verify, BiFunction<String, String, T> notice) {
+        this(mapper, verify, notice, false);
+    }
+
+    ClaimLines(ObjectMapper mapper, Function<JsonNode, T> verify, BiFunction<String, String, T> notice,
+               boolean allowExplanation) {
+        this.allowExplanation = allowExplanation;
         this.rows = mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
         this.strings = mapper.readerFor(String.class);
@@ -63,7 +72,7 @@ final class ClaimLines<T> {
     }
 
     private boolean finished() {
-        return declined || emitted.size() == 3;
+        return declined || explained || emitted.size() == 3;
     }
 
     private List<T> accept(String chunk, boolean streamText) {
@@ -94,9 +103,18 @@ final class ClaimLines<T> {
         try {
             JsonNode row = rows.readTree(line.toString().strip());
             if (row == null || !row.isObject()) return null;
-            if (row.path("insufficient").isBoolean() && row.path("insufficient").booleanValue()) {
+            if (row.size() == 1 && row.path("insufficient").isBoolean() && row.path("insufficient").booleanValue()) {
                 declined = true;
                 return null;
+            }
+            if (row.has("explanation")) {
+                if (!allowExplanation || row.size() != 1 || !emitted.isEmpty()) return null;
+                String body = row.get("explanation").textValue();
+                if (body == null || body.isBlank() || body.length() > MAX_TEXT || !validUnicode(body)
+                        || !AssistantDialogue.validExplanation(body)) return null;
+                explained = true;
+                emitted.add(body.strip());
+                return notice.apply("explanation", body.strip());
             }
             String text = row.path("text").textValue();
             if (text == null || text.isBlank() || text.length() > MAX_TEXT || !validUnicode(text)) return null;
@@ -111,9 +129,12 @@ final class ClaimLines<T> {
         if (offset == 0) {
             var prefix = TEXT.matcher(line);
             if (!prefix.lookingAt()) {
-                // Other key orders still get full verification at the newline.
-                textEnded = !prefix.hitEnd();
-                return;
+                boolean partialText = prefix.hitEnd();
+                prefix = EXPLANATION.matcher(line);
+                if (!allowExplanation || !emitted.isEmpty() || !prefix.lookingAt()) {
+                    textEnded = !partialText && !prefix.hitEnd();
+                    return;
+                }
             }
             offset = prefix.end();
         }

@@ -102,3 +102,16 @@ test("search requires a source before preview text and rejects revoked or incomp
   assert.deepEqual(received, ["sources", "delta"]);
   await assert.rejects(read([sources, delta]), /连接已中断/);
 });
+
+test("search without matches can answer and preserve a context for the next question", async () => {
+  const emptySources = { type: "sources", sources: [] };
+  const explanation = { type: "explanation", text: "可以把它理解为重复执行后，最终状态仍然相同。" };
+  assert.deepEqual(await read([emptySources, explanation, done]), [emptySources, explanation, done]);
+  assert.deepEqual(await read([sources, explanation, done]), [sources, explanation, done]);
+  for (const invalid of [[explanation, done], [emptySources, explanation, { type: "done" }],
+    [sources, claim, explanation, done], [sources, explanation, claim, done],
+    [sources, { ...explanation, citations: [cited] }, done],
+    [emptySources, explanation, noEvidence, done]]) {
+    await assert.rejects(read(invalid), /未能核对/);
+  }
+});

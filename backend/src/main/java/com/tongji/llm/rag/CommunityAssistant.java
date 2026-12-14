@@ -62,6 +62,9 @@ class CommunityAssistant {
     }
 
     private Mono<String> restoreSources(long owner, List<SavedSource> sources, List<String> questions) {
+        List<String> history = questions.size() <= 3 ? questions : List.of(
+                questions.getFirst(), questions.get(questions.size() - 2), questions.getLast());
+        if (sources.isEmpty()) return Mono.just(remember(owner, List.of(), history));
         var ids = sources.stream().map(SavedSource::postId).toList();
         return Mono.fromCallable(() -> {
                     var rows = library.current(ids);
@@ -77,8 +80,6 @@ class CommunityAssistant {
                         }
                     }
                     library.verify(rows);
-                    List<String> history = questions.size() <= 3 ? questions : List.of(
-                            questions.getFirst(), questions.get(questions.size() - 2), questions.getLast());
                     return remember(owner, rows, history);
                 }).subscribeOn(Schedulers.boundedElastic())))
                 .onErrorResume(SourceChanged.class, failure -> Mono.empty());
@@ -106,7 +107,7 @@ class CommunityAssistant {
         Context context = contexts.getIfPresent(contextId);
         if (context == null || context.owner != userId) throw new Expired();
         try {
-            library.verify(context.dependencies);
+            if (!context.dependencies.isEmpty()) library.verify(context.dependencies);
         } catch (SourceChanged changed) {
             contexts.invalidate(contextId);
             throw changed;
@@ -150,15 +151,21 @@ class CommunityAssistant {
         else if (ids != null) selection = Mono.just(new Selection(library.current(ids), false));
         else selection = library.discover(question);
         return selection.flatMapMany(result -> {
+            var history = prior == null ? List.<String>of() : prior.questions;
             if (result.rows().isEmpty()) {
-                String message = result.partial() ? "部分文章未能读取，现有原文没有匹配内容。" : "没找到相关原文，试试换个关键词。";
+                // Only automatic discovery may start a conversation without documents.
+                // An inaccessible selection or revoked context must never fall back to this path.
+                if (ids == null && generation && (prior != null || AssistantDialogue.standaloneQuestion(question))) {
+                    return respond(owner, question, history, List.of(), new CommunityEvidence(List.of(), List.of()), streamText);
+                }
+                String message = result.partial() ? "有些文章暂时读不到，能读到的内容里还没找到相关原文。" : "还没找到相关知文，试试换个关键词吧。";
                 return Flux.just(new Notice("insufficient", message), new Done("done", null));
             }
-            var history = prior == null ? List.<String>of() : prior.questions;
             String status = result.partial() ? "仅检索了近期可读取的公开知文，正在核对原文…" : "正在核对 " + result.rows().size() + " 篇知文…";
             return Flux.<CommunityAnswer>just(new Notice("progress", status))
                     .concatWith(library.read(result.rows()).flatMapMany(articles -> {
-                        CommunityEvidence evidence = CommunityEvidence.select(articles, question);
+                        CommunityEvidence evidence = CommunityEvidence.select(articles,
+                                AssistantDialogue.retrievalQuery(question, history));
                         return respond(owner, question, history, result.rows(), evidence, streamText);
                     }));
         });
@@ -166,21 +173,24 @@ class CommunityAssistant {
 
     private Flux<CommunityAnswer> respond(long owner, String question, List<String> history,
                                           List<CommunitySource> rows, CommunityEvidence evidence, boolean streamText) {
-        library.verify(rows);
+        if (!rows.isEmpty()) library.verify(rows);
         var sources = new Sources("sources", evidence.previews());
         Flux<CommunityAnswer> claims = Flux.defer(() -> {
-            library.verify(rows);
+            if (!rows.isEmpty()) library.verify(rows);
             if (!generation) return Flux.just(new Notice("insufficient", "AI 总结暂时关闭，仍可查看原文。"));
+            if (rows.isEmpty() && !AssistantDialogue.standaloneQuestion(question)) {
+                return Flux.just(new Notice("insufficient", "这段对话还没有关联知文。可以新开对话，选好文章再问我。"));
+            }
             return writer.write(question, history, evidence, streamText);
         });
         return Flux.<CommunityAnswer>just(sources)
                 .concatWith(claims.concatMap(claim -> Mono.fromCallable(() -> {
                     // Include every input, even if the model only cited one of them.
-                    library.verify(rows);
+                    if (!rows.isEmpty()) library.verify(rows);
                     return claim;
                 }).subscribeOn(Schedulers.boundedElastic()), 1))
                 .concatWith(Mono.fromCallable(() -> {
-                    library.verify(rows);
+                    if (!rows.isEmpty()) library.verify(rows);
                     var questions = new ArrayList<>(history);
                     if (questions.size() == 3) questions.remove(1);
                     questions.add(question);

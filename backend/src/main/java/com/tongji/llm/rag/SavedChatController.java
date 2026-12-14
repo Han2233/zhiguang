@@ -136,15 +136,22 @@ public class SavedChatController {
         JsonNode turns = array(data.path("turns"), 1, 200);
         String title = text(turns.get(0).path("question"), 400);
         Map<Long, Document> documents = Map.of();
+        boolean general = false;
         for (JsonNode turn : turns) {
-            if (article) fields(turn, "question", "claims", "insufficient");
-            else fields(turn, "question", "claims", "insufficient", "sources");
+            if (article) fields(turn, "question", "claims", "insufficient", "explanation");
+            else fields(turn, "question", "claims", "insufficient", "explanation", "sources");
             text(turn.path("question"), 400);
             JsonNode claims = array(turn.path("claims"), 0, 3);
-            if (turn.has("insufficient")) text(turn.get("insufficient"), 400);
+            boolean explanation = turn.has("explanation");
+            if (explanation) {
+                if (!claims.isEmpty() || turn.has("insufficient")) throw invalid();
+                text(turn.get("explanation"), 400);
+            } else if (turn.has("insufficient")) text(turn.get("insufficient"), 400);
             else if (claims.isEmpty()) throw invalid();
 
             Map<Long, Document> sources = article ? Map.of() : sources(turn.path("sources"));
+            if (!article && explanation && sources.isEmpty()) general = true;
+            if (general && (!selection.isEmpty() || !sources.isEmpty())) throw invalid();
             if (!documents.isEmpty() && !documents.equals(sources)) throw invalid();
             documents = sources;
             for (JsonNode claim : claims) {

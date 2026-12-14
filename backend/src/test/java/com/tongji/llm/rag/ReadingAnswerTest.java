@@ -47,12 +47,13 @@ class ReadingAnswerTest {
         when(reader.read("url", SHA)).thenReturn(BODY);
     }
 
-    private void generate(Flux<String> deltas) {
+    private ChatClient.ChatClientRequestSpec generate(Flux<String> deltas) {
         var request = mock(ChatClient.ChatClientRequestSpec.class, RETURNS_SELF);
         var response = mock(ChatClient.StreamResponseSpec.class);
         when(chat.prompt()).thenReturn(request);
         when(request.stream()).thenReturn(response);
         when(response.content()).thenReturn(deltas);
+        return request;
     }
 
     private List<ReadingEvent> collect(String sha) {
@@ -192,6 +193,48 @@ class ReadingAnswerTest {
         assertEquals(List.of("progress","delta","claim","done"), events.stream().map(ReadingEvent::type).toList());
         assertEquals("先选乙", events.get(1).text());
         assertEquals("先选乙，更稳定", events.get(2).text());
+    }
+
+    @Test
+    void shortFollowUpStreamsAnExplanationAndSendsOnlyThePreviousQuestions() throws Exception {
+        allow();
+        var end = reactor.core.publisher.Sinks.<String>one();
+        var request = generate(Flux.just("{\"explanation\":\"取中间值")
+                .concatWith(end.asMono()));
+        var history = List.of("中位数怎么算？", "五个等待时间怎么排？");
+        var events = service.answer(17, "为什么？", SHA, 5, 1024, true, history)
+                .doOnNext(event -> {
+                    if (event.type().equals("delta")) end.tryEmitValue("可以减小极端值的影响。\"}\n");
+                }).collectList().block(Duration.ofSeconds(4));
+        assertEquals("progress", events.getFirst().type());
+        assertTrue(events.stream().anyMatch(event -> event.type().equals("delta")));
+        assertEquals("done", events.getLast().type());
+        var answer = events.get(events.size() - 2);
+        assertEquals(new ReadingEvent("explanation", "取中间值可以减小极端值的影响。", null, null, null), answer);
+
+        var prompt = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(request).user(prompt.capture());
+        var json = new ObjectMapper();
+        assertEquals(json.valueToTree(history), json.readTree(prompt.getValue()).get("previousQuestions"));
+    }
+
+    @Test
+    void uncitedExplanationsAreRejectedForExplicitSourceChecks() {
+        allow();
+        generate(Flux.just("{\"explanation\":\"作者说要选甲。\"}"));
+        var events = service.answer(17, "原文说了什么？", SHA, 5, 1024, false, List.of())
+                .collectList().block(Duration.ofSeconds(4));
+        assertFalse(events.stream().anyMatch(event -> event.type().equals("explanation") || event.type().equals("claim")));
+    }
+
+    @Test
+    void withdrawalBeforeExplanationBlocksTheFinalText() {
+        allow();
+        when(posts.findSourceById(17L, true)).thenReturn(article, article, source("published", "private", 2));
+        generate(Flux.just("{\"explanation\":\"使用中位数可以减小极端值的影响。\"}"));
+        var events = service.answer(17, "中位数是什么意思？", SHA, 5, 1024, false, List.of())
+                .collectList().block(Duration.ofSeconds(4));
+        assertEquals(List.of("progress", "error"), events.stream().map(ReadingEvent::type).toList());
     }
 
     @Test

@@ -12,6 +12,7 @@ import org.springframework.http.MediaType;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/knowposts")
@@ -23,13 +24,15 @@ public class KnowPostRagController {
     private final RagQueryService ragQueryService;
 
     public record ReadingRequest(@NotBlank @Size(max = 400) String question,
-                                 @NotBlank @Pattern(regexp = "(?i)[a-f0-9]{64}") String contentSha256) {}
+                                 @NotBlank @Pattern(regexp = "(?i)[a-f0-9]{64}") String contentSha256,
+                                 @Size(max = 3) List<@NotBlank @Size(max = 400) String> previousQuestions) {}
 
     @PostMapping(value = "/{id}/qa/answer", produces = MediaType.TEXT_EVENT_STREAM_VALUE,
             consumes = MediaType.APPLICATION_JSON_VALUE)
     public Flux<ReadingEvent> answer(@PathVariable("id") long id, @Valid @RequestBody ReadingRequest body,
                                      @RequestParam(name = "streamText", defaultValue = "false") boolean streamText) {
-        return ragQueryService.answer(id, body.question(), body.contentSha256(), 5, 2048, streamText);
+        return ragQueryService.answer(id, body.question(), body.contentSha256(), 5, 2048, streamText,
+                body.previousQuestions() == null ? List.of() : body.previousQuestions());
     }
 
     /**

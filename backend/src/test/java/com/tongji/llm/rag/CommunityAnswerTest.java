@@ -206,6 +206,38 @@ class CommunityAnswerTest {
     }
 
     @Test
+    void missingSearchResultsCanStartAndRestoreAnOwnerBoundGeneralConversation() throws Exception {
+        String firstQuestion = "幂等是什么意思？";
+        String explanation = "重复执行同一个操作时，只产生与执行一次相同的效果。";
+        var request = setup(Flux.just(json.writeValueAsString(java.util.Map.of("explanation", explanation))));
+        when(library.discover(firstQuestion)).thenReturn(Mono.just(new CommunityLibrary.Selection(List.of(), false)));
+
+        var first = run(1, firstQuestion, null, null);
+        assertEquals(List.of(), first.stream().filter(Sources.class::isInstance)
+                .map(Sources.class::cast).findFirst().orElseThrow().sources());
+        assertTrue(first.contains(new Notice("explanation", explanation)));
+        String id = assertInstanceOf(Done.class, first.getLast()).contextId();
+        assertNotNull(id);
+        assertTrue(service.valid(1, id));
+        assertFalse(service.valid(2, id));
+        assertEquals("CONTEXT_EXPIRED", ((Failure) run(2, "为什么？", null, id).getLast()).code());
+        assertTrue(run(1, "能举个例子吗？", null, id).contains(new Notice("explanation", explanation)));
+
+        String restored = service.restore(1, List.of(), List.of(firstQuestion)).block(Duration.ofSeconds(4));
+        assertNotNull(restored);
+        assertTrue(service.valid(1, restored));
+        assertFalse(service.valid(2, restored));
+        assertTrue(run(1, "能举个例子吗？", null, restored).contains(new Notice("explanation", explanation)));
+        var prompts = ArgumentCaptor.forClass(String.class);
+        verify(request, times(3)).user(prompts.capture());
+        assertEquals(firstQuestion, json.readTree(prompts.getValue()).path("previousQuestions").get(0).textValue());
+        verify(library).discover(firstQuestion);
+        verify(library, never()).discover("能举个例子吗？");
+        verify(library, never()).read(anyList());
+        verify(library, never()).verify(anyList());
+    }
+
+    @Test
     void modelFailureOrOptOutLeavesValidatedPreviewsButNoInventedClaims() {
         setup(Flux.error(new IllegalStateException("private error")));
         for (boolean enabled : List.of(true, false)) {

@@ -9,6 +9,7 @@ export type SearchTurn = {
   sources: SearchSource[];
   claims: SearchClaim[];
   insufficient?: string;
+  explanation?: string;
   contextId?: string;
 };
 

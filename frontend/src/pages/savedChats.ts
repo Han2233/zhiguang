@@ -2,7 +2,7 @@ import { articleClaim, type ArticleClaim } from "../services/articleAnswer.ts";
 import { searchClaim, searchSource, type SearchSource } from "../services/searchAnswerEvents.ts";
 import type { SearchTurn, SelectedPost } from "./searchAssistantSession";
 
-type ReadingTurn = { question: string; claims: ArticleClaim[]; insufficient?: string };
+type ReadingTurn = { question: string; claims: ArticleClaim[]; explanation?: string; insufficient?: string };
 type ReadingChat = { kind: "article"; articleTitle?: string; hash: string; turns: ReadingTurn[] };
 type SearchChat = { kind: "search"; selected: SelectedPost[]; turns: Omit<SearchTurn, "id" | "contextId">[] };
 export type SavedChat = ReadingChat | SearchChat;
@@ -26,13 +26,14 @@ export function readingChat(hash: string, turns: (Omit<ReadingTurn, "insufficien
   return { kind: "article", hash, articleTitle, turns: turns.filter(turn => turn.phase === "done").map(turn => ({
     question: turn.question,
     claims: turn.claims.map(({ type, text, quote, line, endLine }) => ({ type, text, quote, line, endLine })),
+    explanation: turn.explanation,
     insufficient: turn.insufficient ? turn.message : undefined
   })) };
 }
 
 export function searchChat(turns: SearchTurn[], selected: SelectedPost[]): SearchChat {
   return { kind: "search", selected: selected.map(({ id, title }) => ({ id, title })),
-    turns: turns.map(({ question, claims, sources, insufficient }) => ({ question, claims, sources, insufficient })) };
+    turns: turns.map(({ question, claims, sources, insufficient, explanation }) => ({ question, claims, sources, insufficient, explanation })) };
 }
 
 function invalid(): never {
@@ -43,7 +44,9 @@ function checkTurn(turn: SavedChat["turns"][number]) {
   if (!turn || typeof turn.question !== "string" || !turn.question.trim() || turn.question.length > 400 ||
       !Array.isArray(turn.claims) || turn.claims.length > 3 ||
       (turn.insufficient !== undefined && typeof turn.insufficient !== "string") ||
-      (!turn.claims.length && !turn.insufficient)) invalid();
+      (turn.explanation !== undefined && (typeof turn.explanation !== "string" || !turn.explanation.trim() ||
+        turn.explanation.length > 400 || turn.claims.length > 0 || turn.insufficient !== undefined)) ||
+      (!turn.claims.length && !turn.insufficient && !turn.explanation)) invalid();
 }
 
 export function recoverReading(data: SavedChat, hash: string, source: string): ReadingTurn[] {
@@ -52,7 +55,7 @@ export function recoverReading(data: SavedChat, hash: string, source: string): R
   const lines = source.split(/\r\n|[\r\n]/);
   return data.turns.map(turn => {
     checkTurn(turn);
-    return { question: turn.question, insufficient: turn.insufficient,
+    return { question: turn.question, insufficient: turn.insufficient, explanation: turn.explanation,
       claims: turn.claims.map(item => articleClaim(item, lines)) };
   });
 }
@@ -76,9 +79,13 @@ export function recoverSearch(data: SavedChat) {
       if (documents.size !== sources.length || new Set(sources.map(item => item.postId)).size !== sources.length) return invalid();
       questions.push(turn.question);
     } else if (documents.size) return invalid();
-    return { id: index + 1, question: turn.question, insufficient: turn.insufficient, sources,
+    return { id: index + 1, question: turn.question, insufficient: turn.insufficient, explanation: turn.explanation, sources,
       claims: turn.claims.map(claim => searchClaim(claim, sources)) };
   });
+  const hasSourceFreeExplanation = turns.some(turn => !turn.sources.length && turn.explanation !== undefined);
+  if (hasSourceFreeExplanation && (documents.size || data.selected.length)) return invalid();
+  const general = hasSourceFreeExplanation;
+  if (general) questions.push(...turns.map(turn => turn.question));
   const selected = data.selected.map(post => {
     const source = documents.get(post?.id);
     if (!source) return invalid();
@@ -86,7 +93,7 @@ export function recoverSearch(data: SavedChat) {
   });
   const sources = Array.from(documents.values(), ({ postId, version, contentSha256 }) => ({ postId, version, contentSha256 }));
   // The server retains the opening question and the two most recent ones. Never send stored answers back.
-  const request = { sources, questions: questions.length > 3 ? [questions[0], ...questions.slice(-2)] : questions };
+  const request = { sources, ...(general ? { general: true as const } : {}), questions: questions.length > 3 ? [questions[0], ...questions.slice(-2)] : questions };
   return { turns, selected, request };
 }
 

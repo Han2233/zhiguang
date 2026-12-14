@@ -21,6 +21,7 @@ type Answer = {
   message: string;
   refresh?: boolean;
   insufficient?: boolean;
+  explanation?: string;
   pendingText?: string;
 };
 type Props = {
@@ -41,7 +42,7 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
   const [opening, setOpening] = useState(!!savedId);
   const [openError, setOpenError] = useState("");
   const sourceHash = useRef("");
-  // Only explicitly bookmarked turns survive navigation. The model receives each question independently.
+  // Only explicitly bookmarked turns survive navigation. Follow-ups send prior questions only.
   const [history, setHistory] = useState<Answer[]>([]);
   const [cited, setCited] = useState<{ turnId: number; index: number } | null>(null);
   const nextTurn = useRef(0);
@@ -117,7 +118,7 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
     if (signal.aborted) return;
     const saved: Answer[] = recoverReading(data, hash, source).map(turn => ({
       id: ++nextTurn.current, question: turn.question, phase: "done", claims: turn.claims.map(withPreview),
-      insufficient: !!turn.insufficient, message: turn.insufficient ?? ""
+      insufficient: !!turn.insufficient, explanation: turn.explanation, message: turn.insufficient ?? ""
     }));
     forgetSource();
     setCited(null);
@@ -163,6 +164,8 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
     if (question === draft.trim()) setDraft("");
     const turnId = ++nextTurn.current;
     followLatest.current = true;
+    const prior = (answer?.phase === "done" ? [...history, answer] : history).map(turn => turn.question);
+    const previousQuestions = prior.length > 3 ? [prior[0], ...prior.slice(-2)] : prior;
     if (answer?.phase === "done") setHistory(previous => [...previous, answer]);
     setAnswer({ id: turnId, question, phase: "loading", claims: [], message: "正在读取原文…" });
     try {
@@ -172,7 +175,7 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
       const response = await fetch(getBaseUrl() + "/api/v1/knowposts/" + encodeURIComponent(id) + "/qa/answer?streamText=true", {
         method: "POST", credentials: "omit", signal,
         headers: { "Accept": "text/event-stream", "Content-Type": "application/json" },
-        body: JSON.stringify({ question, contentSha256 })
+        body: JSON.stringify({ question, contentSha256, ...(previousQuestions.length ? { previousQuestions } : {}) })
       });
       if (!response.ok) {
         const data = await response.json().catch(() => null);
@@ -197,6 +200,7 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
             case "delta": return { ...previous, pendingText: (previous.pendingText ?? "") + event.text };
             case "discard": return { ...previous, pendingText: undefined };
             case "insufficient": return { ...previous, pendingText: undefined, message: event.text, insufficient: true };
+            case "explanation": return { ...previous, pendingText: undefined, explanation: event.text, message: "" };
             case "done": return { ...previous, phase: "done", pendingText: undefined, message: previous.insufficient ? previous.message : "" };
           }
         });
@@ -261,14 +265,15 @@ export default function ArticleCompanion({ accessToken, id, articleTitle, savedI
           const citations = numberCitations({
             claims: turn.claims.map(claim => ({ text: claim.text, citations: [claim] }))
           });
-          const waiting = turn.phase === "loading" && !turn.insufficient;
-          const message = waiting ? "" : turn.message || (turn.claims.length ? "" : "这次未返回可核对的结论。");
+          const waiting = turn.phase === "loading" && !turn.insufficient && !turn.explanation;
+          const message = waiting ? "" : turn.message || (turn.claims.length || turn.explanation ? "" : "这次未返回可核对的结论。");
           return (
             <ChatExchange key={turn.id} question={turn.question} {...citations}
               pendingText={turn.pendingText}
               progress={waiting ? turn.message || "正在核对原句…" : undefined}
               selectedIndex={cited?.turnId === turn.id ? cited.index : null}
               onOpen={(claim, index, button) => showSource(turn.id, claim, index, button)}>
+              {turn.explanation && <p>{turn.explanation}</p>}
               {message && <p role={turn.phase === "error" ? "alert" : "status"}>{message}</p>}
               {(turn.phase === "error" || turn.phase === "stopped") &&
                 <button className={styles.retry} type="button"

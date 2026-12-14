@@ -13,8 +13,12 @@ final class ReadingClaims {
     private final List<ReadingPassage> passages;
 
     Flux<ReadingEvent> decode(Flux<String> tokens, boolean streamText) {
-        return Flux.defer(() -> new ClaimLines<>(json, this::verify, ReadingEvent::message)
-                .decode(tokens, streamText, "这篇文章没有给出足够的依据。",
+        return decode(tokens, streamText, false);
+    }
+
+    Flux<ReadingEvent> decode(Flux<String> tokens, boolean streamText, boolean allowExplanation) {
+        return Flux.defer(() -> new ClaimLines<>(json, this::verify, ReadingEvent::message, allowExplanation)
+                .decode(tokens, streamText, "这篇文章没提到这个细节，我还没法从原文确认。",
                         () -> Flux.error(new IllegalStateException("No verifiable citation"))));
     }
 

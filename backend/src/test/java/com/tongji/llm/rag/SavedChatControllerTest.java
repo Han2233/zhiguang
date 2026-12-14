@@ -129,6 +129,45 @@ class SavedChatControllerTest {
     }
 
     @Test
+    void savesExplanationsWithoutFakeClaimsAndKeepsTheirSourceScope() throws Exception {
+        String explanation = """
+                {"question":"为什么？","claims":[],"explanation":"第一次归还后只需提示已归还。"}
+                """;
+        String articleBody = """
+                {"postId":"%s","data":{"kind":"article","hash":"%s","turns":[%s]}}
+                """.formatted(POST_ID, SHA, explanation);
+        String search = """
+                {"data":{"kind":"search","selected":%s,"turns":[%s]}}
+                """;
+        String general = explanation.strip().replace("\"claims\"", "\"sources\":[],\"claims\"");
+        String source = """
+                {"postId":"%s","title":"借书","author":"甲","version":"%s","contentSha256":"%s",
+                 "quote":"先登记书号。","line":2,"endLine":2}
+                """.formatted(POST_ID, SHA, SHA).strip();
+        String sourced = general.replace("\"sources\":[]", "\"sources\":[" + source + "]");
+        String insufficient = """
+                {"question":"原文有说吗？","claims":[],"insufficient":"没有找到对应原文。","sources":[]}
+                """;
+        when(store.put(eq(37L), eq(ID), any())).thenReturn(new Entry(ID, 123L, 1, "为什么？", null, null));
+        for (String valid : List.of(articleBody, search.formatted("[]", general + "," + insufficient),
+                search.formatted("[]", sourced))) {
+            mvc.perform(put(CHAT).contentType(MediaType.APPLICATION_JSON).content(valid))
+                    .andExpect(status().isOk());
+        }
+        for (String invalid : List.of(articleBody.replace("\"explanation\"", "\"insufficient\":\"无\",\"explanation\""),
+                articleBody.replace("第一次归还后只需提示已归还。", " "),
+                articleBody.replace("第一次归还后只需提示已归还。", "字".repeat(401)),
+                BODY.replace("\"claims\"", "\"explanation\":\"说明\",\"claims\""),
+                search.formatted("[{\"id\":\"" + POST_ID + "\",\"title\":\"借书\"}]", general),
+                search.formatted("[]", general + "," + sourced),
+                search.formatted("[]", sourced + "," + general))) {
+            mvc.perform(put(CHAT).contentType(MediaType.APPLICATION_JSON).content(invalid))
+                    .andExpect(status().isBadRequest());
+        }
+        verify(store, times(3)).put(eq(37L), eq(ID), any());
+    }
+
+    @Test
     void storageConflictsAndMissingRecordsReturnExpectedStatuses() throws Exception {
         when(store.find(37L, ID)).thenThrow(new SavedChatStore.Problem(org.springframework.http.HttpStatus.NOT_FOUND, "missing"));
         when(store.put(eq(37L), eq(ID), any())).thenThrow(new SavedChatStore.Problem(org.springframework.http.HttpStatus.CONFLICT, "conflict"));

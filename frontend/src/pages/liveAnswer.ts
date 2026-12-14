@@ -46,12 +46,12 @@ export async function displayAnswer<E extends { type: string; text?: string }>(
           draft += event.text;
           append(event.text);
         } else {
-          if (event.type === "claim" && event.text?.startsWith(draft)) {
+          if ((event.type === "claim" || event.type === "explanation") && event.text?.startsWith(draft)) {
             // One provider chunk may include the end of the sentence or even an entire short claim.
             append(event.text.slice(draft.length));
             draft = "";
           } else if (event.type === "discard" || event.type === "insufficient" ||
-                     (draft && (event.type === "done" || event.type === "claim"))) {
+                     (draft && (event.type === "done" || event.type === "claim" || event.type === "explanation"))) {
             clearTimeout(timer);
             timer = undefined;
             for (const item of queue.splice(0)) if (item.type !== "delta") render(item);

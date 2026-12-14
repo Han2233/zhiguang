@@ -148,3 +148,14 @@ test("article delta cannot bypass quote verification or stream completion", asyn
   assert.deepEqual(received, [delta]);
   await assert.rejects(events(frame(delta)), /连接已中断/);
 });
+
+test("an article explanation commits streamed text without inventing a citation", async () => {
+  const delta = { type: "delta", text: "比如，" };
+  const explanation = { type: "explanation", text: "比如，把灯设为开，重复按也还是亮着。" };
+  assert.deepEqual(await events([progress, delta, explanation, done].map(frame).join("")),
+    [progress, delta, explanation, done]);
+  for (const invalid of [[explanation, claim], [claim, explanation], [explanation, insufficient],
+    [explanation, delta], [{ ...explanation, quote: claim.quote }], [{ ...explanation, text: "字".repeat(401) }]]) {
+    await assert.rejects(events([...invalid, done].map(frame).join("")), /完整核对/);
+  }
+});

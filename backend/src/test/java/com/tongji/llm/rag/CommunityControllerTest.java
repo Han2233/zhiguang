@@ -149,6 +149,24 @@ class CommunityControllerTest {
     }
 
     @Test
+    void restoresExplicitGeneralDiscussionWithoutInventingAnArticleScope() throws Exception {
+        when(service.restore(37L, List.of(), List.of("幂等是什么意思？"))).thenReturn(Mono.just(ID));
+        var result = mvc.perform(post(RESTORE).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"sources":[],"questions":[" 幂等是什么意思？ "],"general":true}
+                                """))
+                .andExpect(request().asyncStarted()).andReturn();
+        mvc.perform(asyncDispatch(result)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(true)).andExpect(jsonPath("$.contextId").value(ID));
+
+        mvc.perform(post(RESTORE).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sources\":[" + SOURCE + "],\"questions\":[\"问题\"],\"general\":true}"))
+                .andExpect(status().isBadRequest());
+        verify(service).restore(37L, List.of(), List.of("幂等是什么意思？"));
+        verifyNoMoreInteractions(service);
+    }
+
+    @Test
     void reportsRestoreCapacitySeparatelyFromWithdrawnSources() throws Exception {
         when(service.restore(eq(37L), anyList(), anyList())).thenReturn(Mono.error(new CommunityAssistant.Busy()));
         var result = mvc.perform(post(RESTORE).contentType(MediaType.APPLICATION_JSON)

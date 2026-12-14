@@ -139,3 +139,18 @@ test("profile combines old and new article bookmarks with search in latest-first
   assert.equal(listChats(storage, chatPrefix(null)).length, 1);
   assert.equal(listChats(storage, chatPrefix("reader:10")).length, 1);
 });
+
+test("restoring explanations keeps real dependencies and distinguishes general search", () => {
+  const explanation = "比如，重复把灯设为开，不会让它变成关。";
+  const articleExplanation = readingChat("hash", [{ ...answer, claims: [], explanation }]);
+  assert.equal(recoverReading(articleExplanation, "hash", body)[0].explanation, explanation);
+  assert.throws(() => recoverReading(articleExplanation, "changed", body), /已更新/);
+  const sourced = searchChat([{ ...turn, claims: [], explanation }], []);
+  assert.equal(recoverSearch(sourced).request.sources.length, 2);
+  assert.equal(recoverSearch(sourced).turns[0].explanation, explanation);
+  const generalTurn = { ...turn, claims: [], sources: [], explanation };
+  const general = searchChat([generalTurn], []);
+  assert.deepEqual(recoverSearch(general).request, { sources: [], general: true, questions: [turn.question] });
+  assert.throws(() => recoverSearch(searchChat([generalTurn, turn], [])), /已损坏/);
+  assert.throws(() => recoverSearch(searchChat([generalTurn], [{ id: sources[0].postId, title: "已选" }])), /已损坏/);
+});

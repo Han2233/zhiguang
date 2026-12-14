@@ -192,11 +192,11 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   async function restore(data: SavedChat, signal: AbortSignal) {
     if (!owner || !accessToken) throw new SavedChatError("请登录后再打开。");
     const saved = recoverSearch(data);
-    if (saved.request.sources.length) {
+    if (saved.request.sources.length || saved.request.general) {
       const result = await restoreSearchAnswer(saved.request, accessToken, signal);
       if (signal.aborted) return;
       if (!result.valid || !result.contextId) throw new SavedChatError("原文已更新或暂时无法访问，无法恢复对话。");
-      for (const turn of saved.turns) if (turn.sources.length) turn.contextId = result.contextId;
+      for (const turn of saved.turns) if (turn.sources.length || saved.request.general) turn.contextId = result.contextId;
     }
     if (signal.aborted) return;
     discardOpenCitation();
@@ -259,6 +259,10 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
           case "insufficient":
             pendingText = "";
             turn = { ...turn, insufficient: event.text };
+            break;
+          case "explanation":
+            pendingText = "";
+            turn = { ...turn, explanation: event.text };
             break;
           case "done":
             pendingText = "";
@@ -342,11 +346,12 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
           followLatest.current = el.scrollHeight - el.clientHeight - el.scrollTop < 28;
         }}>
         {shown.map(turn => (
-          <ChatExchange key={turn.id} question={turn.question} {...numberCitations(turn)}
+          <ChatExchange key={turn.id} question={turn.question} {...numberCitations(turn.explanation ? { ...turn, sources: [] } : turn)}
             disabled={busy || !turn.contextId} expandSources={!!turn.insufficient}
             pendingText={turn === active ? active.pendingText : undefined}
-            progress={turn === active && !turn.insufficient ? status || "正在回答" : undefined}
+            progress={turn === active && !turn.insufficient && !turn.explanation ? status || "正在回答" : undefined}
             onOpen={source => turn.contextId && void openSource(source, turn.contextId)}>
+            {turn.explanation && <p>{turn.explanation}</p>}
             {turn.insufficient && <p>{turn.insufficient}</p>}
           </ChatExchange>
         ))}
