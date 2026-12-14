@@ -76,6 +76,44 @@ public final class CommunityRanker {
                 .limit(limit).map(Scored::id).toList();
     }
 
+    /** Do not fill the last slot with an incidental phrase or a common question word. */
+    static List<Long> candidates(String question, List<Entry> corpus) {
+        List<Long> top = rank(question, corpus, 3);
+        var byId = new HashMap<Long, Entry>();
+        for (Entry entry : corpus) byId.put(entry.id(), entry);
+        String topic = question.toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("是不是|为什么|怎么办|什么|怎么|如何|哪一[个篇]|哪个|怎样|能否|还是", " ");
+        var terms = new LinkedHashMap<String, Integer>();
+        forEachTerm(topic, word -> terms.putIfAbsent(word, topic.indexOf(word)));
+        var selected = new ArrayList<Long>();
+        for (Long id : top) {
+            Entry entry = byId.get(id);
+            var matched = new HashSet<String>();
+            forEachTerm(entry.title(), matched::add);
+            if (!java.util.Collections.disjoint(matched, terms.keySet())) {
+                selected.add(id);
+                continue;
+            }
+            forEachTerm(entry.metadata(), word -> { if (terms.containsKey(word)) matched.add(word); });
+            forEachTerm(bodyPrefix(entry.body()), word -> { if (terms.containsKey(word)) matched.add(word); });
+            // Adjacent Chinese bigrams share one character. A single three-character phrase
+            // is not two independent matches when it is the only overlap in a longer question.
+            int firstEnd = Integer.MAX_VALUE;
+            for (var term : terms.entrySet()) {
+                String word = term.getKey();
+                if (!matched.contains(word)) continue;
+                if (terms.size() <= 2 || term.getValue() >= firstEnd) {
+                    selected.add(id);
+                    break;
+                }
+                firstEnd = Math.min(firstEnd, term.getValue() + word.length());
+            }
+        }
+        Long linked = referenced(selected, corpus);
+        if (linked != null) selected.add(linked);
+        return selected;
+    }
+
     /** Follow one unique title prefix mentioned by a ranked article, in rank and reading order. */
     public static Long referenced(List<Long> top, List<Entry> corpus) {
         var byId = new HashMap<Long, Entry>();

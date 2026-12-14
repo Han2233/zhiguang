@@ -54,13 +54,11 @@ class CommunityLibrary {
         List<CommunitySource> pool = current(null);
         List<CommunitySource> recent = pool.subList(0, Math.min(pool.size(), POOL_LIMIT));
         return Flux.fromIterable(recent)
-                .flatMapSequential(row -> Mono.fromCallable(() -> candidate(row))
+                .flatMap(row -> Mono.fromCallable(() -> candidate(row))
                         .subscribeOn(Schedulers.boundedElastic()), 4, 1)
                 .collectList()
                 .map(entries -> {
-                    var ranked = new ArrayList<>(CommunityRanker.rank(question, entries, 3));
-                    Long extra = CommunityRanker.referenced(ranked, entries);
-                    if (extra != null) ranked.add(extra);
+                    var ranked = CommunityRanker.candidates(question, entries);
                     var byId = recent.stream().collect(Collectors.toMap(CommunitySource::id, Function.identity()));
                     return new Selection(ranked.stream().map(byId::get).toList(), entries.size() < pool.size());
                 });

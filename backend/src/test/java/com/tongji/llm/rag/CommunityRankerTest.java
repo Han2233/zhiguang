@@ -122,6 +122,9 @@ class CommunityRankerTest {
         int bodyHits = 0;
         int fourBodyHits = 0;
         int referenceHits = 0;
+        int filteredHits = 0;
+        int before = 0;
+        int after = 0;
         for (Question question : questions) {
             List<Long> expected = question.expected().stream().map(ids::get).toList();
             List<Long> top = CommunityRanker.rank(question.query(), full, 3);
@@ -132,6 +135,14 @@ class CommunityRankerTest {
             var withReference = new ArrayList<>(top);
             if (reference != null) withReference.add(reference);
             if (withReference.containsAll(expected)) referenceHits++;
+            List<Long> selected = CommunityRanker.candidates(question.query(), full);
+            if (selected.containsAll(expected)) filteredHits++;
+            before += withReference.size();
+            after += selected.size();
+            if (question.query().startsWith("下课只剩")) {
+                assertTrue(top.contains(ids.get("java-route-diagnostic")));
+                assertEquals(Set.copyOf(expected), Set.copyOf(selected));
+            }
             if (question.query().startsWith("甲平常")) {
                 assertEquals(ids.get("median-two-windows"), top.getFirst());
                 assertFalse(top.contains(ids.get("queue-five-waits")));
@@ -139,6 +150,13 @@ class CommunityRankerTest {
             }
         }
         assertEquals(List.of(7, 10, 10, 11), List.of(cardHits, bodyHits, fourBodyHits, referenceHits));
+        assertEquals(referenceHits, filteredHits);
+        assertTrue(after < before);
+        System.out.printf("Reference sets found: %d/12. Candidate count across all questions: %d -> %d%n",
+                filteredHits, before, after);
+        for (String unknown : List.of("燃气轮机原理", "航天火星是什么", "三文鱼怎么做", "今天天气怎么样")) {
+            assertEquals(List.of(), CommunityRanker.candidates(unknown, full));
+        }
     }
 
     private record Fixture(String slug, String title, String metadata, String body) {}

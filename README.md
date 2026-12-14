@@ -6,7 +6,7 @@
 
 前端在 frontend 目录运行 npm ci 和 npm run build。原有业务说明与接口文档保存在各模块目录。
 
-公开文章详情页支持「读这篇」和单篇提问。点击引文可回到原文对应段落。后端使用 `DEEPSEEK_API_KEY`，单篇问答默认使用 `deepseek-flash`。可设置 `ZHIGUANG_QA_MODEL` 切换模型，或用 `ZHIGUANG_QA_ENABLED=false` 关闭新旧问答生成。密钥只配置在后端。详见[伴读实现和后续计划](docs/ai-community/README.md)。
+公开文章详情页支持「读这篇」和单篇提问。登录后在搜索页使用「问知光」，可直接问公开文章或勾选最多 5 篇比较，点击引文回原段，再回到原问题追问。后端使用 `DEEPSEEK_API_KEY`，单篇与跨文问答默认使用 `deepseek-flash`。可设置 `ZHIGUANG_QA_MODEL` 切换模型，或用 `ZHIGUANG_QA_ENABLED=false` 关闭问答生成并保留跨文原文卡。设置 `ZHIGUANG_ASSISTANT_ENABLED=false` 可单独关闭跨文问答。密钥只配置在后端。详见[伴读实现和后续计划](docs/ai-community/README.md)。
 
 已有数据库升级此修复时，先执行 backend/db/schema.sql 中新增的 relation_projection_lock 建表语句。消费账号需要该表的 SELECT、INSERT、UPDATE 权限。投递重试会按关系查询校准粉丝缓存和两边计数；部署时请保持数据库与 Redis 可达。
 
