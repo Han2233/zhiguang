@@ -1,8 +1,8 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
-import type { LoginRequest } from "@/types/auth";
-import { authService } from "@/services/authService";
+import { ProfileIcon } from "@/components/icons/Icon";
+import { authService, demoLoginEnabled } from "@/services/authService";
 import AccountFormLayout from "./AccountFormLayout";
 import styles from "./AccountForm.module.css";
 
@@ -17,7 +17,7 @@ const LoginPage = () => {
   const [identifier, setIdentifier] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, setSubmitting] = useState<"code" | "demo" | null>(null);
   const [sendingCode, setSendingCode] = useState(false);
   const [countdown, setCountdown] = useState(0);
 
@@ -35,21 +35,24 @@ const LoginPage = () => {
     return () => window.clearTimeout(timer);
   }, [countdown]);
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const signIn = async (method: "code" | "demo") => {
+    if (submitting || sendingCode) return;
     setError(null);
-    setSubmitting(true);
+    setSubmitting(method);
 
     try {
-      const payload: LoginRequest = { identifierType: "PHONE", identifier, code };
-      await login(payload);
-      navigate(from, { replace: true });
+      await login(method === "demo" ? "demo" : { identifierType: "PHONE", identifier, code });
     } catch (err) {
       const message = err instanceof Error ? err.message : "登录失败，请稍后重试";
       setError(message);
     } finally {
-      setSubmitting(false);
+      setSubmitting(null);
     }
+  };
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (identifier && code) void signIn("code");
   };
 
   const handleSendCode = async () => {
@@ -74,7 +77,7 @@ const LoginPage = () => {
     }
   };
 
-  const isDisabled = submitting || !identifier || !code;
+  const busy = submitting !== null || sendingCode;
 
   return (
     <AccountFormLayout title="登录知光">
@@ -111,7 +114,7 @@ const LoginPage = () => {
             <button
               type="button"
               className={styles.codeButton}
-              disabled={sendingCode || countdown > 0}
+              disabled={busy || countdown > 0}
               onClick={handleSendCode}
             >
               {countdown > 0 ? `${countdown}s` : "获取验证码"}
@@ -122,9 +125,16 @@ const LoginPage = () => {
         {error ? <div className={styles.error} role="alert">{error}</div> : null}
 
         <div className={styles.actions}>
-          <button type="submit" className={styles.submitButton} disabled={isDisabled}>
-            {submitting ? "登录中..." : "登录"}
+          <button type="submit" className={styles.submitButton} disabled={busy || !identifier || !code}>
+            {submitting === "code" ? "登录中…" : "登录"}
           </button>
+          {demoLoginEnabled && (
+            <button type="button" className={styles.demoButton} disabled={busy}
+              aria-busy={submitting === "demo"} onClick={() => void signIn("demo")}>
+              <ProfileIcon width={18} height={18} aria-hidden />
+              {submitting === "demo" ? "登录中…" : "一键体验 · 林序"}
+            </button>
+          )}
           <div className={styles.switchLink}>
             还没有账号？
             <button

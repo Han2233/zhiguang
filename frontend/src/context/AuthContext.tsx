@@ -8,10 +8,9 @@ import {
   useState
 } from "react";
 import type { ReactNode } from "react";
-import { authService } from "@/services/authService";
+import { authService, type LoginInput } from "@/services/authService";
 import type {
     AuthenticatedUser,
-    LoginRequest,
     LoginResponse,
     RegisterRequest,
     TokenResponse
@@ -27,7 +26,7 @@ type AuthContextValue = {
   user: AuthenticatedUser | null;
   isLoading: boolean;
   tokens: AuthTokens | null;
-  login: (payload: LoginRequest) => Promise<void>;
+  login: (payload: LoginInput) => Promise<void>;
   register: (payload: RegisterRequest) => Promise<AuthenticatedUser>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -148,7 +147,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   
 
   const login = useCallback(
-    async (payload: LoginRequest) => {
+    async (payload: LoginInput) => {
       const response = await authService.login(payload);
       const nextTokens = toTokens(response.token);
       setTokens(nextTokens);

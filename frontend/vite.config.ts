@@ -1,9 +1,10 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath, URL } from "node:url";
+import { demoLoginPlugin } from "./dev/demoLogin";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), demoLoginPlugin()],
   server: {
     port: 5173,
     proxy: {

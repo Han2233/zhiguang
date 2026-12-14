@@ -88,6 +88,22 @@
 .submitButton:enabled:hover { background: #ad3416; }
 .submitButton:disabled { background: #edeeed; color: #74787a; }
 
+.demoButton {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  border: 1px solid #f4d5c6;
+  border-radius: var(--radius-sm);
+  color: var(--color-primary-strong);
+  background: #fff7f2;
+  font-size: 14px;
+  font-weight: 600;
+}
+.demoButton:enabled:hover { background: #ffede2; }
+.demoButton:disabled { opacity: .65; }
+
 .switchLink {
   text-align: center;
   font-size: 14px;
