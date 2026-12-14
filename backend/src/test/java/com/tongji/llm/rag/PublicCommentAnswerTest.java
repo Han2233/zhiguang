@@ -119,4 +119,70 @@ class PublicCommentAnswerTest {
         doNothing().doThrow(new CommunityLibrary.SourceChanged()).when(library).verify(List.of(a.row()));
         assertThrows(CommunityLibrary.SourceChanged.class, () -> service.answer(A, "为什么？", null, null));
     }
+
+    @Test
+    void briefWhyUsesTheDiscussionForAHelpfulExplanationAndRanksRelevantPassages() throws Exception {
+        String relevant = "第二次归还时，检查这本书是否已在架。";
+        var guide = article(A, "借书台", "库存盘点需要先录入采购批次。\n\n".repeat(32) + relevant);
+        when(library.current(List.of(A))).thenReturn(List.of(guide.row()));
+        when(library.read(List.of(guide.row()))).thenReturn(Mono.just(List.of(guide)));
+        assertFalse(CommunityEvidence.select(List.of(guide), "为什么").blocks().stream()
+                .anyMatch(block -> block.passage().text().contains(relevant)));
+        String explanation = "第一次还书后已是在架状态，第二次只需提示已归还，避免重复改动借阅记录。";
+        var spec = mockModel(Flux.just(json.writeValueAsString(java.util.Map.of("explanation", explanation))));
+        var reply = service.answer(A, "为什么", "已在架就只提示已经归还。顺便比较《排队记录》",
+                "第二次归还同一个书号应该提示什么？");
+        assertTrue(reply.body().contains(explanation));
+        assertEquals(List.of(guide.row()), reply.articles());
+        assertTrue(reply.citations().isEmpty());
+
+        var captured = ArgumentCaptor.forClass(String.class);
+        verify(spec).user(captured.capture());
+        assertTrue(json.readTree(captured.getValue()).path("passages").toString().contains(relevant));
+        verify(library, never()).current(null);
+    }
+
+    @Test
+    void contextFreeQuestionCanAskForClarificationWithoutCitations() {
+        mocks(List.of(a));
+        mockModel(Flux.just("{\"clarify\":\"你是问等待时间，还是问等待的原因？\"}"));
+        var reply = service.answer(A, "为什么", null, null);
+        assertTrue(reply.body().contains("你是问等待时间，还是问等待的原因？"));
+        assertTrue(reply.citations().isEmpty());
+    }
+
+    @Test
+    void wontAcceptAnUncitedExplanationAsAComparison() {
+        mocks(List.of(a, b));
+        mockModel(Flux.just("{\"explanation\":\"甲那次也是因为换锅。\"}"));
+        assertThrows(IllegalStateException.class, () ->
+                service.answer(A, "与《排队记录》是同一个原因吗？", null, null));
+    }
+
+    @Test
+    void generalKnowledgeNeedsNoFakeSourceButCannotStandInForAnAuthorClaim() {
+        mocks(List.of(a));
+        mockModel(Flux.just("{\"explanation\":\"中位数是把数值排好序后，排在中间的数。\"}"));
+        var reply = service.answer(A, "五次排队时间的中位数怎么算？", null, null);
+        assertTrue(reply.body().contains("排在中间"));
+        assertTrue(reply.citations().isEmpty());
+        assertEquals(List.of(a.row()), reply.articles());
+        assertThrows(IllegalStateException.class, () -> service.answer(A, "原文提到中位数了吗？", null, null));
+    }
+
+    @Test
+    void rejectsMalformedExplanationsAndClarifications() {
+        var evidence = CommunityEvidence.select(List.of(a), "为什么");
+        for (String bad : List.of(
+                "{\"explanation\":\"解释\",\"clarify\":\"哪一处？\"}",
+                "{\"explanation\":\"解释\",\"citations\":[]}",
+                "{\"explanation\":\"作者说甲在换锅。\"}",
+                "看起来像答案，却没有按约定返回 JSON。",
+                "{\"explanation\":\"   \"}",
+                "{\"explanation\":\"" + "字".repeat(501) + "\"}",
+                "{\"clarify\":\"\"}",
+                "{\"clarify\":\"这是一条断言。\"}")) {
+            assertThrows(IllegalStateException.class, () -> service.verifyAnswer(bad, evidence, List.of(a.row())), bad);
+        }
+    }
 }
