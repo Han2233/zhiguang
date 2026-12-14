@@ -1,0 +1,33 @@
+import { apiFetch, getBaseUrl } from "./apiClient";
+import { readSearchAnswer, searchAnswerError } from "./searchAnswerEvents";
+import type { SearchAnswerEvent } from "./searchAnswerEvents";
+
+type SearchAnswerRequest = { question: string } & (
+  { postIds?: string[]; contextId?: never } | { postIds?: never; contextId: string }
+);
+
+export async function askSearchAssistant(
+  request: SearchAnswerRequest, accessToken: string, signal: AbortSignal,
+  onEvent: (event: SearchAnswerEvent) => void
+) {
+  const response = await fetch(getBaseUrl() + "/api/v1/assistant/answers", {
+    method: "POST", credentials: "omit", signal,
+    headers: { "Accept": "text/event-stream", "Content-Type": "application/json", "Authorization": "Bearer " + accessToken },
+    body: JSON.stringify(request)
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw searchAnswerError(response.status, error?.code);
+  }
+  if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
+    throw searchAnswerError(0, null);
+  }
+  await readSearchAnswer(response.body, onEvent);
+}
+
+export async function checkSearchAnswer(contextId: string, accessToken: string, signal: AbortSignal) {
+  const response = await apiFetch<{ valid: boolean }>("/api/v1/assistant/check", {
+    method: "POST", accessToken, signal, body: { contextId }
+  });
+  return response?.valid === true;
+}

@@ -1,0 +1,65 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readSearchAnswer, SearchAnswerError } from "../src/services/searchAnswerEvents.ts";
+
+const source = {
+  postId: "390160067753807872", title: "两扇食堂窗口", author: "作者", version: "v1",
+  contentSha256: "ab".repeat(32), quote: "五张卡不能保证", line: 3, endLine: 3
+};
+const cited = { ...source, quote: "下一次一定能赶上", line: 5, endLine: 5 };
+const sources = { type: "sources", sources: [source] };
+const claim = { type: "claim", text: "文中没有保证下次能赶上。", citations: [cited] };
+const done = { type: "done", contextId: "opaque-context" };
+const noEvidence = { type: "insufficient", text: "没有找到相关知文。" };
+
+async function read(events, onEvent) {
+  const encoder = new TextEncoder();
+  const wire = events.map(event => "data: " + JSON.stringify(event) + "\r\n\r\n").join("");
+  const received = [];
+  await readSearchAnswer(new ReadableStream({
+    start(controller) {
+      for (const byte of encoder.encode(wire)) controller.enqueue(Uint8Array.of(byte));
+      controller.close();
+    }
+  }), event => {
+    received.push(event);
+    onEvent?.(event);
+  });
+  return received;
+}
+
+test("sources precede claims and citations can point at a different passage in the same document", async () => {
+  const progress = { type: "progress", text: "查找原文…" };
+  assert.deepEqual(await read([progress, sources, claim, done]), [progress, sources, claim, done]);
+});
+
+test("reject a citation whose article, version or SHA was absent from model inputs", async () => {
+  for (const changed of [{ postId: "390160067753807873" }, { version: "v2" }, { contentSha256: "8".repeat(64) }]) {
+    const received = [];
+    await assert.rejects(read([sources, { ...claim, citations: [{ ...cited, ...changed }] }, done],
+      event => received.push(event.type)), /未能核对/);
+    assert.deepEqual(received, ["sources"]);
+  }
+});
+
+test("a revoked dependency fails even after sending a verified claim", async () => {
+  const received = [];
+  await assert.rejects(read([sources, claim, { type: "error", code: "SOURCE_CHANGED" }, done],
+    event => received.push(event.type)), error => error instanceof SearchAnswerError && error.invalidatesContext);
+  assert.deepEqual(received, ["sources", "claim"]);
+});
+
+test("empty search terminates without a reusable context", async () => {
+  const received = await read([noEvidence, { type: "done" }]);
+  assert.equal(received[1].contextId, undefined);
+  await assert.rejects(read([sources, claim, { type: "done" }]), /未能核对/);
+});
+
+test("missing terminal event rejects a previously displayed claim", async () => {
+  await assert.rejects(read([sources, claim]), /连接已中断/);
+});
+
+test("model interruption can still leave links to checked source previews", async () => {
+  const interrupted = { type: "insufficient", text: "暂时无法完成总结，可以先查看原文。" };
+  assert.deepEqual(await read([sources, claim, interrupted, done]), [sources, claim, interrupted, done]);
+});

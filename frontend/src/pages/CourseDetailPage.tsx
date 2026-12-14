@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import AppLayout from "@/components/layout/AppLayout";
 import { avatarFor, coverFor } from "@/components/cards/artwork";
 import { ChevronIcon } from "@/components/icons/Icon";
 import styles from "./CourseDetailPage.module.css";
-import { knowpostService } from "@/services/knowpostService";
+import { computeSha256, knowpostService } from "@/services/knowpostService";
 import { useAuth } from "@/context/AuthContext";
 import type { KnowpostDetailResponse } from "@/types/knowpost";
 import ReactMarkdown from "react-markdown";
@@ -13,15 +13,22 @@ import LikeFavBar from "@/components/common/LikeFavBar";
 import FollowButton from "@/components/common/FollowButton";
 
 import ArticleCompanion from "./ArticleCompanion";
-import { markSourceLines } from "./articleSource";
+import { markSourceLines, sourceTargets } from "./articleSource";
+import { assistantOwner, readOpenCitation } from "./searchAssistantSession";
+import { checkSearchAnswer } from "@/services/searchAssistant";
 
 const CourseDetail = ({ id }: { id?: string }) => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { tokens, user } = useAuth();
+  const snapshot = readOpenCitation(assistantOwner(user, tokens?.accessToken));
+  const citation = snapshot && snapshot.source.postId === id && snapshot.citationTicket === location.state?.assistantCitation
+    ? snapshot : null;
   const [detail, setDetail] = useState<KnowpostDetailResponse | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [retryQuestion, setRetryQuestion] = useState("");
-  const [body, setBody] = useState({ text: "", version: 0 });
+  const [body, setBody] = useState<{ text: string; version: number; hash?: string }>({ text: "", version: 0 });
+  const [citationError, setCitationError] = useState("");
   const contentText = body.text;
   const [error, setError] = useState<string | null>(null);
   const [previewIndex, setPreviewIndex] = useState(0);
@@ -43,7 +50,7 @@ const CourseDetail = ({ id }: { id?: string }) => {
       if (signal.aborted || !id) return;
       setError(null);
       setDetail(null);
-      setBody(previous => ({ ...previous, text: "" }));
+      setBody(previous => ({ text: "", version: previous.version }));
       setContentError(null);
       setReading(false);
       try {
@@ -57,10 +64,11 @@ const CourseDetail = ({ id }: { id?: string }) => {
         }
         setReading(true);
         try {
-          const response = await fetch(resp.contentUrl, { credentials: "omit", cache: attempt ? "reload" : "default", signal });
+          const response = await fetch(resp.contentUrl, { credentials: "omit", cache: (attempt || citation) ? "reload" : "default", signal });
           if (!response.ok) throw new Error("加载正文失败");
           const text = await response.text();
-          if (!signal.aborted) setBody(previous => ({ text, version: previous.version + 1 }));
+          const hash = citation && window.crypto?.subtle ? await computeSha256(new Blob([text])) : undefined;
+          if (!signal.aborted) setBody(previous => ({ text, hash, version: previous.version + 1 }));
         } catch {
           if (!signal.aborted) setContentError("暂时无法载入正文。");
         } finally {
@@ -72,7 +80,43 @@ const CourseDetail = ({ id }: { id?: string }) => {
     };
     queueMicrotask(run);
     return () => controller.abort();
-  }, [attempt, id, tokens?.accessToken]);
+  }, [attempt, id, tokens?.accessToken, citation]);
+
+  useEffect(() => {
+    if (!citation || !body.text || !tokens?.accessToken || !sourceRef.current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const { source, contextId } = citation;
+    let blocks: HTMLElement[] = [];
+    setCitationError("");
+    const verify = async () => {
+      try {
+        const current = await checkSearchAnswer(contextId, tokens.accessToken, signal);
+        if (signal.aborted) return;
+        const excerpt = body.text.split(/\r\n|[\r\n]/).slice(source.line - 1, source.endLine).join("\n");
+        if (current && detail?.visible === "public" && body.hash === source.contentSha256.toLowerCase() &&
+            excerpt.includes(source.quote.replace(/\r\n?/g, "\n"))) {
+          blocks = sourceTargets(sourceRef.current, source.line, source.endLine);
+        }
+        if (!blocks.length) {
+          setCitationError("引用版本已过期或原文位置有变化。");
+          return;
+        }
+        for (const block of blocks) block.setAttribute("data-search-cited", "");
+        blocks[0].scrollIntoView({ block: "center" });
+      } catch {
+        if (!signal.aborted) setCitationError("暂时无法核对这条引用。");
+      }
+    };
+    void verify();
+    return () => {
+      controller.abort();
+      for (const block of blocks) block.removeAttribute("data-search-cited");
+    };
+  }, [body, citation, detail?.visible, tokens?.accessToken]);
+
+  const returnToAssistant = citation && <button className={styles.searchReturn} type="button"
+    onClick={() => navigate(-1)}>返回问知光 ↑</button>;
 
   const goBack = () => {
     if (window.history.state?.idx > 0) navigate(-1);
@@ -83,6 +127,7 @@ const CourseDetail = ({ id }: { id?: string }) => {
     <AppLayout>
       <div className={styles.loading}>
         {back}
+        {returnToAssistant}
         {error ? <p role="alert">{error} <button className="ghost-button" onClick={() => setAttempt(attempt + 1)}>重试</button></p>
           : <p role="status">正在载入文章…</p>}
       </div>
@@ -105,6 +150,7 @@ const CourseDetail = ({ id }: { id?: string }) => {
       <div className={styles.reader} data-loading-source={reading && detail.visible === "public" || undefined}>
         <article className={styles.article}>
           {back}
+          {citationError && citation && <p className={styles.citationError} role="status">{citationError}</p>}
           <h1>{detail.title}</h1>
           <div className={styles.meta}>
             {detail.authorAvatar && <img src={avatarFor(detail.authorAvatar)} alt="" />}
@@ -139,6 +185,7 @@ const CourseDetail = ({ id }: { id?: string }) => {
         {canAsk && <ArticleCompanion key={body.version} id={id ?? detail.id} source={contentText} article={sourceRef} initialQuestion={retryQuestion}
           reload={question => { setRetryQuestion(question); setAttempt(value => value + 1); }} />}
       </div>
+      {returnToAssistant}
       {images.length > 0 && (
         <dialog ref={dialog} aria-label="图片预览" className={styles.preview}
           onClick={e => { if (e.target === e.currentTarget) dialog.current?.close(); }}

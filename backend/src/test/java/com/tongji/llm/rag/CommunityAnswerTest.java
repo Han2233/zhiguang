@@ -1,0 +1,190 @@
+package com.tongji.llm.rag;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tongji.knowpost.model.CommunitySource;
+import com.tongji.llm.rag.CommunityAnswer.*;
+import com.tongji.llm.rag.CommunityLibrary.Article;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.test.util.ReflectionTestUtils;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
+
+import java.time.Duration;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class CommunityAnswerTest {
+    private static final long A = 390160067753807872L;
+    private static final long B = A + 1;
+    private static final String SHA = "a".repeat(64);
+    private static final String FIRST = """
+            {"text":"两次等待不同","citations":[{"block":1,"quote":"甲等了14分钟"},{"block":2,"quote":"换锅那次是18分钟"}]}
+            """;
+    private static final String SECOND = """
+            {"text":"没有证据表明原因相同","citations":[{"block":1,"quote":"原因不详。"}]}
+            """;
+    private final ObjectMapper json = new ObjectMapper();
+    private final CommunityLibrary library = mock(CommunityLibrary.class);
+    private final ChatClient chat = mock(ChatClient.class);
+    private final CommunityWriter writer = new CommunityWriter(json, chat);
+    private final CommunityAssistant service = new CommunityAssistant(library, writer);
+    private final List<Long> ids = List.of(A, B);
+    private final Article a = article(A, "窗口比较", "甲等了14分钟，原因不详。");
+    private final Article b = article(B, "排队记录", "换锅那次是18分钟。");
+    private final List<CommunitySource> rows = List.of(a.row(), b.row());
+
+    private static Article article(long id, String name, String text) {
+        return new Article(new CommunitySource(id, 7L, name, "同学", "", null, "unused", SHA, null, 2), SHA, text);
+    }
+
+    private ChatClient.ChatClientRequestSpec setup(Flux<String> tokens) {
+        when(library.current(ids)).thenReturn(rows);
+        when(library.read(rows)).thenReturn(Mono.just(List.of(a, b)));
+        var request = mock(ChatClient.ChatClientRequestSpec.class, RETURNS_SELF);
+        var response = mock(ChatClient.StreamResponseSpec.class);
+        when(chat.prompt()).thenReturn(request);
+        when(request.stream()).thenReturn(response);
+        when(response.content()).thenReturn(tokens);
+        return request;
+    }
+
+    private List<CommunityAnswer> run(long user, String question, List<Long> selection, String prior) {
+        return service.answer(user, question, selection, prior).collectList().block(Duration.ofSeconds(5));
+    }
+
+    @Test
+    void emitsSourcesBeforeMultiArticleClaimsAndPreservesExactIdsAndQuotes() throws Exception {
+        setup(Flux.just("bad\n" + FIRST.substring(0, 13), FIRST.substring(13), FIRST, SECOND.strip()));
+        var events = run(9, "原因一样吗", ids, null);
+        assertEquals(List.of("progress","progress","sources","claim","claim","done"),
+                events.stream().map(CommunityAnswer::type).toList());
+        var sources = (Sources) events.get(2);
+        assertEquals(ids.stream().map(String::valueOf).toList(), sources.sources().stream().map(Source::postId).toList());
+        var claim = (Claim) events.get(3);
+        assertEquals(List.of("甲等了14分钟","换锅那次是18分钟"), claim.citations().stream().map(Source::quote).toList());
+        assertEquals(String.valueOf(B), claim.citations().getLast().postId());
+        assertTrue(json.readTree(json.writeValueAsBytes(claim)).path("citations").get(0).get("postId").isTextual());
+        assertFalse(json.writeValueAsString(sources).contains("unused"));
+        verify(library, never()).discover(anyString());
+    }
+
+    @Test
+    void oneWrongCitationDropsTheWholeConclusion() {
+        var evidence = CommunityEvidence.select(List.of(a, b), "原因");
+        var stream = Flux.just(FIRST.replace("18分钟", "17分钟"), FIRST.replace("block\":2", "block\":3"),
+                FIRST.replace("block\":2", "block\":1"), FIRST.replace("block\":2", "block\":\"2\""), SECOND);
+        List<CommunityAnswer> answers = writer.decode(stream, evidence).collectList().block();
+        assertEquals(1, answers.size());
+        assertEquals("没有证据表明原因相同", ((Claim) answers.getFirst()).text());
+    }
+
+    @Test
+    void fiveLongDocumentsGetAnEvidenceBudgetAndExactLineNumbersBeyondFourThousand() {
+        var documents = java.util.stream.LongStream.range(1,6).mapToObj(i ->
+                article(i, "记录"+i, "普通段落".repeat(1210)+"\n\n换锅发生在最后一段。")).toList();
+        var evidence = CommunityEvidence.select(documents, "换锅");
+        assertEquals(5, evidence.previews().size());
+        assertTrue(evidence.previews().stream().allMatch(s -> s.line() == 3 && s.quote().contains("换锅")));
+        assertTrue(evidence.blocks().stream().mapToInt(b -> b.passage().text().length()).sum() <= 8000);
+        assertEquals(5, evidence.blocks().stream().map(block -> block.article().row().id()).distinct().count());
+    }
+
+    @Test
+    void followUpIsBoundToOwnerAndOriginalScopeAndInvalidatesOnWithdrawal() throws Exception {
+        var request = setup(Flux.just(SECOND));
+        var first = run(1, "平时甲更快吗", ids, null);
+        String id = ((Done) first.getLast()).contextId();
+        assertFalse(service.valid(2, id));
+        assertEquals("CONTEXT_EXPIRED", ((Failure) run(2, "为什么", null, id).getLast()).code());
+        assertTrue(service.valid(1, id));
+        assertInstanceOf(Done.class, run(1, "那次原因呢", null, id).getLast());
+        var prompts = ArgumentCaptor.forClass(String.class);
+        verify(request, times(2)).user(prompts.capture());
+        var next = json.readTree(prompts.getValue());
+        assertEquals("平时甲更快吗", next.get("previousQuestions").get(0).textValue());
+        assertEquals("那次原因呢", next.get("question").textValue());
+        verify(library, times(2)).read(rows);
+        verify(library, never()).discover(anyString());
+        doThrow(new CommunityLibrary.SourceChanged()).when(library).verify(rows);
+        assertFalse(service.valid(1, id));
+        assertEquals("CONTEXT_EXPIRED", ((Failure) run(1, "那次原因呢", null, id).getLast()).code());
+        verify(chat, times(2)).prompt();
+    }
+
+    @Test
+    void evenAnUncitedDocumentCanRevokeAllClaimsBeforeDone() {
+        setup(Flux.just(SECOND));
+        doNothing().doNothing().doNothing().doThrow(new CommunityLibrary.SourceChanged()).when(library).verify(rows);
+        var response = run(1, "原因", ids, null);
+        assertEquals(List.of("progress","progress","sources","claim","error"),
+                response.stream().map(CommunityAnswer::type).toList());
+        assertEquals("SOURCE_CHANGED", ((Failure) response.getLast()).code());
+    }
+
+    @Test
+    void aChangeBetweenPreviewAndPromptBlocksTheProviderCall() {
+        setup(Flux.just(FIRST));
+        doNothing().doThrow(new CommunityLibrary.SourceChanged()).when(library).verify(rows);
+        var response = run(1, "原因", ids, null);
+        assertEquals("SOURCE_CHANGED", ((Failure) response.getLast()).code());
+        verify(chat, never()).prompt();
+    }
+
+    @Test
+    void strictSelectionNeverFallsBackAndEmptyDiscoveryDoesNotInvokeAI() {
+        when(library.current(ids)).thenThrow(new CommunityLibrary.SourceChanged());
+        assertEquals("SOURCE_CHANGED", ((Failure) run(1, "问题", ids, null).getLast()).code());
+        verify(library, never()).discover(anyString());
+        when(library.discover("空")).thenReturn(Mono.just(new CommunityLibrary.Selection(List.of(), false)));
+        var empty = run(1, "空", null, null);
+        assertEquals(List.of("progress","insufficient","done"), empty.stream().map(CommunityAnswer::type).toList());
+        assertNull(((Done) empty.getLast()).contextId());
+        verifyNoInteractions(chat);
+    }
+
+    @Test
+    void modelFailureOrOptOutLeavesValidatedPreviewsButNoInventedClaims() {
+        setup(Flux.error(new IllegalStateException("private error")));
+        for (boolean enabled : List.of(true, false)) {
+            ReflectionTestUtils.setField(service, "generation", enabled);
+            var events = run(1, "问题", ids, null);
+            assertEquals(List.of("progress","progress","sources","insufficient","done"),
+                    events.stream().map(CommunityAnswer::type).toList());
+            assertFalse(events.toString().contains("private error"));
+        }
+        verify(chat, times(1)).prompt();
+    }
+
+    @Test
+    void failedStreamAfterFirstClaimWithdrawsTheTurn() {
+        // Trigger the failure after the asynchronous database check, once the first claim is visible.
+        Sinks.Empty<Void> disconnected = Sinks.empty();
+        setup(Flux.just(FIRST).concatWith(disconnected.asMono().thenMany(Flux.empty())));
+        var events = service.answer(1, "原因", ids, null).doOnNext(event -> {
+            if (event instanceof Claim) disconnected.tryEmitError(new IllegalStateException("provider interrupted"));
+        }).collectList().block(Duration.ofSeconds(5));
+        assertEquals(List.of("progress","progress","sources","claim","error"),
+                events.stream().map(CommunityAnswer::type).toList());
+    }
+
+    @Test
+    void cancelledRequestsReleaseBothPerAccountAndGlobalSlots() {
+        setup(Flux.never());
+        var first = service.answer(1, "问题", ids, null).subscribe();
+        var second = service.answer(2, "问题", ids, null).subscribe();
+        try {
+            assertEquals("BUSY", ((Failure) run(1, "问题", ids, null).getLast()).code());
+            assertEquals("BUSY", ((Failure) run(3, "问题", ids, null).getLast()).code());
+            first.dispose();
+            assertEquals("progress", service.answer(1, "问题", ids, null).blockFirst().type());
+        } finally {
+            first.dispose();
+            second.dispose();
+        }
+    }
+}

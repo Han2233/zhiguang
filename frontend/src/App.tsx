@@ -1,3 +1,6 @@
+import { useEffect } from "react";
+import { useAuth } from "./context/AuthContext";
+import { assistantOwner, clearAnotherAccount } from "./pages/searchAssistantSession";
 import { Navigate, Route, Routes } from "react-router-dom";
 import HomePage from "./pages/HomePage";
 import SearchPage from "./pages/SearchPage";
@@ -10,6 +13,9 @@ import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 
 function App() {
+  const { user, tokens } = useAuth();
+  const owner = assistantOwner(user, tokens?.accessToken);
+  useEffect(() => clearAnotherAccount(owner), [owner]);
   return (
     <Routes>
       <Route path="/" element={<HomePage />} />

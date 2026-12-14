@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import AppLayout from "@/components/layout/AppLayout";
 import MainHeader from "@/components/layout/MainHeader";
 import { appendPosts, filterPublic } from "./discovery";
@@ -11,17 +11,24 @@ import type { FeedItem } from "@/types/knowpost";
 import FeedCard from "@/components/cards/FeedCard";
 import feedStyles from "./HomePage.module.css";
 import { useAuth } from "@/context/AuthContext";
+import SearchAssistantPanel from "./SearchAssistantPanel";
+import { assistantOwner, consumeLoginDraft, readLoginDraft, readOpenCitation, type SelectedPost } from "./searchAssistantSession";
 
 const SearchPage = () => {
   const { tokens, user } = useAuth();
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
   const term = (params.get("q") ?? "").trim();
   const signedIn = !!tokens;
+  const owner = assistantOwner(user, tokens?.accessToken);
   return (
     <SearchView
-      key={JSON.stringify([signedIn, user?.id, term])}
+      key={JSON.stringify([signedIn, owner, term, location.key])}
       term={term}
       signedIn={signedIn}
+      accessToken={tokens?.accessToken}
+      owner={owner}
+      draftTicket={params.get("ask")}
       onSubmit={q => setParams({ q })}
     />
   );
@@ -30,11 +37,28 @@ const SearchPage = () => {
 type SearchViewProps = {
   term: string;
   signedIn: boolean;
+  accessToken?: string;
+  owner: string | null;
+  draftTicket: string | null;
   onSubmit: (q: string) => void;
 };
 
-const SearchView = ({ term, signedIn, onSubmit }: SearchViewProps) => {
-  const [q, setQ] = useState(term);
+const SearchView = ({ term, signedIn, accessToken, owner, draftTicket, onSubmit }: SearchViewProps) => {
+  const { key } = useLocation();
+  const [initial] = useState(() => {
+    const snapshot = readOpenCitation(owner);
+    if (snapshot?.entryKey === key) {
+      return { selected: snapshot.selected, question: snapshot.question, searchInput: snapshot.searchInput };
+    }
+    const draft = owner ? readLoginDraft(draftTicket) : null;
+    return { selected: draft?.selected ?? [], question: draft?.question ?? term.slice(0, 400), searchInput: term };
+  });
+  const [q, setQ] = useState(initial.searchInput);
+  const [selected, setSelected] = useState<SelectedPost[]>(initial.selected);
+  useEffect(() => {
+    if (owner) consumeLoginDraft(draftTicket);
+  }, [owner, draftTicket]);
+
   const [items, setItems] = useState<FeedItem[]>([]);
   const [nextAfter, setNextAfter] = useState<string | null>(null);
   const [request, setRequest] = useState<{ after?: string }>({});
@@ -130,13 +154,39 @@ const SearchView = ({ term, signedIn, onSubmit }: SearchViewProps) => {
         {!signedIn && <p className={styles.hint}>
           可搜索公开知文的标题、摘要和标签。<Link to="/login" state={{ from: returnAfterLogin }}>登录</Link>后可搜索全文。
         </p>}
+        <SearchAssistantPanel
+          accessToken={accessToken}
+          owner={owner}
+          selected={selected}
+          onRemove={id => setSelected(previous => previous.filter(post => post.id !== id))}
+          searchInput={q}
+          initialQuestion={initial.question}
+        />
         {term && <div className={styles.results}>
           <div className={styles.status} role="status">
             {results.length > 0 && <span>已显示 {results.length} 篇知文</span>}
             {busy ? <span>搜索中…</span> : !problem && !results.length && !more && "没找到相关知文，试试更短的词。"}
           </div>
           <div className={feedStyles.list}>
-            {results.map(item => <FeedCard key={item.id} item={item} layout="horizontal" />)}
+            {results.map(item => {
+              const checked = selected.some(post => post.id === item.id);
+              return <div key={item.id} className={styles.result}>
+                <FeedCard item={item} layout="horizontal" />
+                {(!item.visible || item.visible === "public") && <label className={styles.choose}>
+                  <input type="checkbox" checked={checked} disabled={!checked && selected.length >= 5}
+                    aria-label={"加入对比 " + item.title}
+                    onChange={event => {
+                      const next = event.target.checked;
+                      setSelected(previous => {
+                        if (!next) return previous.filter(post => post.id !== item.id);
+                        if (previous.length >= 5 || previous.some(post => post.id === item.id)) return previous;
+                        return [...previous, { id: item.id, title: item.title }];
+                      });
+                    }} />
+                  加入对比
+                </label>}
+              </div>;
+            })}
           </div>
           {problem && <p role="alert">{problem}</p>}
           {!busy && (more || problem) && (
