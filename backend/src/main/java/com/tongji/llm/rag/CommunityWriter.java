@@ -1,7 +1,6 @@
 package com.tongji.llm.rag;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tongji.llm.rag.CommunityAnswer.Claim;
@@ -27,7 +26,7 @@ class CommunityWriter {
             同一话题的不同观察不能混为同一次，严禁把一篇的原因套到另一篇。证据不足以断言时说清楚。
             若文章全部无关或都未提供所求信息，只输出 {"insufficient":true}。没有证据的细节不要猜测。
             只输出 JSON Lines，每行一个独立结论，共 1 到 3 行。无 Markdown 围栏，无总数组。
-            格式 {"text":"简短的中文结论","citations":[{"block":1,"quote":"该段中连续的原文"}]}
+            text 必须是第一个字段。格式 {"text":"简短的中文结论","citations":[{"block":1,"quote":"该段中连续的原文"}]}
             每条包含 1 到 3 个引用。block 为材料中的整数编号。quote 必须是该段逐字连续的 4 到 200 个字符，
             保留原有数字、标点、空格和 Markdown，不拼接，不省略。text 不带编号、链接或文章 ID。
             """;
@@ -38,13 +37,13 @@ class CommunityWriter {
 
     private record Material(int article, String title, int block, String content) {}
 
-    Flux<CommunityAnswer> write(String question, List<String> previous, CommunityEvidence evidence) {
+    Flux<CommunityAnswer> write(String question, List<String> previous, CommunityEvidence evidence, boolean streamText) {
         return Flux.defer(() -> {
             String prompt = prompt(question, previous, evidence);
             Flux<String> tokens = client.prompt().system(SYSTEM).user(prompt)
                     .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(2048).build())
                     .stream().content();
-            return decode(tokens, evidence);
+            return decode(ClaimLines.modelFrames(tokens, streamText), evidence, streamText);
         }).timeout(Duration.ofSeconds(30)).switchOnFirst((first, stream) -> {
             // Fall back to previews before any claim. A broken partial answer must be withdrawn.
             if (first.isOnError()) {
@@ -70,40 +69,20 @@ class CommunityWriter {
     }
 
     Flux<CommunityAnswer> decode(Flux<String> tokens, CommunityEvidence evidence) {
-        var buffer = new StringBuilder();
-        var emitted = new HashSet<String>();
-        return tokens.concatWithValues("\n").<CommunityAnswer>concatMapIterable(delta -> {
-            if (buffer.length() + delta.length() > 16_384) throw new IllegalArgumentException("Response too large");
-            buffer.append(delta);
-            var accepted = new ArrayList<CommunityAnswer>();
-            int newline;
-            while ((newline = buffer.indexOf("\n")) >= 0) {
-                String line = buffer.substring(0, newline).strip();
-                buffer.delete(0, newline + 1);
-                if (line.isBlank()) continue;
-                try {
-                    JsonNode row = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(line);
-                    if (row.path("insufficient").isBoolean() && row.path("insufficient").booleanValue()) {
-                        if (emitted.isEmpty()) accepted.add(new Notice("insufficient", "这些文章没有给出足够的依据。"));
-                        break;
-                    }
-                    Claim claim = verify(row, evidence);
-                    if (claim != null && emitted.add(claim.text())) accepted.add(claim);
-                } catch (JsonProcessingException ignored) {
-                    // Invalid model data is never sent to the browser.
-                }
-            }
-            return accepted;
-        }).takeUntil(value -> value instanceof Notice).take(3)
-                .switchIfEmpty(Flux.just(new Notice("insufficient", "没有找到能逐字核对的结论，请查看原文。")));
+        return decode(tokens, evidence, false);
+    }
+
+    Flux<CommunityAnswer> decode(Flux<String> tokens, CommunityEvidence evidence, boolean streamText) {
+        return Flux.defer(() -> new ClaimLines<CommunityAnswer>(json, row -> verify(row, evidence), Notice::new)
+                .decode(tokens, streamText, "这些文章没有给出足够的依据。",
+                        () -> Flux.just(new Notice("insufficient", "没有找到能逐字核对的结论，请查看原文。"))));
     }
 
     /** Reject the entire conclusion if even one of its citations cannot be verified. */
     private Claim verify(JsonNode row, CommunityEvidence evidence) {
-        if (!row.path("text").isTextual()) return null;
         String text = row.get("text").textValue().strip();
         JsonNode refs = row.path("citations");
-        if (text.isEmpty() || text.length() > 400 || !refs.isArray() || refs.isEmpty() || refs.size() > 3) return null;
+        if (!refs.isArray() || refs.isEmpty() || refs.size() > 3) return null;
         var verified = new LinkedHashSet<Source>();
         for (JsonNode ref : refs) {
             JsonNode number = ref.path("block");

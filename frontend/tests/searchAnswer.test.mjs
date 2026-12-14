@@ -84,3 +84,21 @@ test("without an answer, available originals are still listed once per article",
   assert.deepEqual(passages, []);
   assert.deepEqual(references, [source]);
 });
+
+test("search text arrives incrementally and discard works across chunk boundaries", async () => {
+  const delta = { type: "delta", text: "正在生成 😊" };
+  const space = { type: "delta", text: " " };
+  const discard = { type: "discard" };
+  assert.deepEqual(await read([sources, delta, space, { ...discard, text: null }, delta, claim, done]),
+    [sources, delta, space, discard, delta, claim, done]);
+});
+
+test("search requires a source before preview text and rejects revoked or incomplete streams", async () => {
+  const delta = { type: "delta", text: "待核对" };
+  await assert.rejects(read([delta, sources, claim, done]), /未能核对/);
+  const received = [];
+  await assert.rejects(read([sources, delta, { type: "error", code: "SOURCE_CHANGED" }],
+    event => received.push(event.type)), error => error instanceof SearchAnswerError && error.invalidatesContext);
+  assert.deepEqual(received, ["sources", "delta"]);
+  await assert.rejects(read([sources, delta]), /连接已中断/);
+});

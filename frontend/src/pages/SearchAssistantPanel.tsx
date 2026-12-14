@@ -3,11 +3,12 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import { CreateIcon } from "@/components/icons/Icon";
 import { askSearchAssistant, checkSearchAnswer } from "@/services/searchAssistant";
-import { SearchAnswerError, type SearchSource } from "@/services/searchAnswerEvents";
+import { SearchAnswerError, type SearchSource, type SearchAnswerEvent } from "@/services/searchAnswerEvents";
 import {
   discardOpenCitation, newLoginDraft, readOpenCitation, saveOpenCitation,
   type SearchTurn, type SelectedPost
 } from "./searchAssistantSession";
+import { displayAnswer } from "./liveAnswer";
 import { numberCitations } from "./chatCitations";
 import { ChatComposer, ChatExchange, ChatHeading, PageIcon } from "./AssistantChat";
 import chat from "./AssistantChat.module.css";
@@ -32,7 +33,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   });
   const [draft, setDraft] = useState(restored?.question ?? initialQuestion);
   const [turns, setTurns] = useState<SearchTurn[]>([]);
-  const [active, setActive] = useState<SearchTurn | null>(null);
+  const [active, setActive] = useState<(SearchTurn & { pendingText?: string }) | null>(null);
   const [checking, setChecking] = useState(!!restored);
   const [opening, setOpening] = useState(false);
   const [status, setStatus] = useState("");
@@ -187,15 +188,17 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     request.current = controller;
     const { signal } = controller;
     let turn: SearchTurn = { id: (turns.at(-1)?.id ?? 0) + 1, question, sources: [], claims: [] };
+    let pendingText = "";
     followLatest.current = true;
     setActive(turn);
     setStatus("正在查找相关原文…");
     setNotice("");
     setDraft("");
     try {
-      await askSearchAssistant(contextId ? { question, contextId } : {
+      const payload = contextId ? { question, contextId } : {
         question, ...(selected.length ? { postIds: selected.map(post => post.id) } : {})
-      }, accessToken, signal, event => {
+      };
+      await displayAnswer<SearchAnswerEvent>(signal, emit => askSearchAssistant(payload, accessToken, signal, emit), event => {
         if (signal.aborted) return;
         switch (event.type) {
           case "progress":
@@ -205,17 +208,26 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
             turn = { ...turn, sources: event.sources };
             setStatus("正在根据原文整理回答…");
             break;
+          case "delta":
+            pendingText += event.text;
+            break;
+          case "discard":
+            pendingText = "";
+            break;
           case "claim":
+            pendingText = "";
             turn = { ...turn, claims: [...turn.claims, { text: event.text, citations: event.citations }] };
             break;
           case "insufficient":
+            pendingText = "";
             turn = { ...turn, insufficient: event.text };
             break;
           case "done":
+            pendingText = "";
             turn = { ...turn, contextId: event.contextId };
             break;
         }
-        setActive(turn);
+        setActive({ ...turn, pendingText });
       });
       if (!signal.aborted) {
         setTurns(previous => [...previous.slice(-7), turn]);
@@ -290,6 +302,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
         {shown.map(turn => (
           <ChatExchange key={turn.id} question={turn.question} {...numberCitations(turn)}
             disabled={busy || !turn.contextId} expandSources={!!turn.insufficient}
+            pendingText={turn === active ? active.pendingText : undefined}
             progress={turn === active && !turn.insufficient ? status || "正在回答" : undefined}
             onOpen={source => turn.contextId && void openSource(source, turn.contextId)}>
             {turn.insufficient && <p>{turn.insufficient}</p>}

@@ -13,7 +13,8 @@ export type SearchSource = {
 
 export type SearchClaim = { text: string; citations: SearchSource[] };
 export type SearchAnswerEvent =
-  | { type: "progress" | "insufficient"; text: string }
+  | { type: "progress" | "insufficient" | "delta"; text: string }
+  | { type: "discard" }
   | { type: "sources"; sources: SearchSource[] }
   | ({ type: "claim" } & SearchClaim)
   | { type: "done"; contextId?: string };
@@ -82,6 +83,7 @@ export async function readSearchAnswer(
   let sources: SearchSource[] | null = null;
   let claims = 0;
   let insufficient = false;
+  let draftLength = 0;
   try {
     await readSseJson(stream, value => {
       const event = record(value);
@@ -96,12 +98,24 @@ export async function readSearchAnswer(
           sources = event.sources.map(source);
           onEvent({ type: "sources", sources });
           break;
+        case "delta":
+          if (!sources || insufficient || claims >= 3 ||
+              typeof event.text !== "string" || !event.text.length) return invalidAnswer();
+          draftLength += event.text.length;
+          if (draftLength > 4096) return invalidAnswer();
+          onEvent({ type: "delta", text: event.text });
+          break;
+        case "discard":
+          draftLength = 0;
+          onEvent({ type: "discard" });
+          break;
         case "claim": {
           if (!sources || insufficient || claims >= 3 || !Array.isArray(event.citations) ||
               !event.citations.length || event.citations.length > 3) return invalidAnswer();
           const citations = event.citations.map(source);
           if (!citations.every(citation => sources?.some(item => sameDocument(citation, item)))) return invalidAnswer();
           claims++;
+          draftLength = 0;
           onEvent({ type: "claim", text: string(event.text), citations });
           break;
         }

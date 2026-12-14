@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import { CreateIcon } from "@/components/icons/Icon";
 import { getBaseUrl } from "@/services/apiClient";
 import { computeSha256 } from "@/services/knowpostService";
-import { answerError, ArticleAnswerError, readArticleAnswer, type ArticleClaim } from "@/services/articleAnswer";
+import { answerError, ArticleAnswerError, readArticleAnswer, type ArticleClaim, type ArticleAnswerEvent } from "@/services/articleAnswer";
+import { displayAnswer } from "./liveAnswer";
 import { sourceTargets } from "./articleSource";
 import { numberCitations, quotePreview } from "./chatCitations";
 import { ChatComposer, ChatExchange, ChatHeading } from "./AssistantChat";
@@ -17,6 +18,7 @@ type Answer = {
   message: string;
   refresh?: boolean;
   insufficient?: boolean;
+  pendingText?: string;
 };
 type Props = {
   id: string;
@@ -110,7 +112,7 @@ export default function ArticleCompanion({ id, source, article, initialQuestion,
     try {
       const contentSha256 = await computeSha256(new Blob([source]));
       if (signal.aborted) return;
-      const response = await fetch(getBaseUrl() + "/api/v1/knowposts/" + encodeURIComponent(id) + "/qa/answer", {
+      const response = await fetch(getBaseUrl() + "/api/v1/knowposts/" + encodeURIComponent(id) + "/qa/answer?streamText=true", {
         method: "POST", credentials: "omit", signal,
         headers: { "Accept": "text/event-stream", "Content-Type": "application/json" },
         body: JSON.stringify({ question, contentSha256 })
@@ -122,7 +124,8 @@ export default function ArticleCompanion({ id, source, article, initialQuestion,
       if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get("content-type") || "")) {
         throw answerError(0, null);
       }
-      await readArticleAnswer(response.body, source, event => {
+      const stream = response.body;
+      await displayAnswer<ArticleAnswerEvent>(signal, emit => readArticleAnswer(stream, source, emit), event => {
         if (signal.aborted) return;
         if (event.type === "claim") {
           const blocks = sourceTargets(article.current, event.line, event.endLine);
@@ -130,20 +133,23 @@ export default function ArticleCompanion({ id, source, article, initialQuestion,
           const visibleText = blocks.map(block => block.textContent).join("\n");
           const claim = { ...event, preview: quotePreview(event.quote, visibleText) };
           setAnswer(previous => previous?.id === turnId
-            ? { ...previous, claims: [...previous.claims, claim], message: "" } : previous);
+            ? { ...previous, claims: [...previous.claims, claim], pendingText: undefined, message: "" } : previous);
           return;
         }
         setAnswer(previous => {
           if (previous?.id !== turnId) return previous;
           switch (event.type) {
             case "progress": return { ...previous, message: event.text };
-            case "insufficient": return { ...previous, message: event.text, insufficient: true };
-            case "done": return { ...previous, phase: "done", message: previous.insufficient ? previous.message : "" };
+            case "delta": return { ...previous, pendingText: (previous.pendingText ?? "") + event.text };
+            case "discard": return { ...previous, pendingText: undefined };
+            case "insufficient": return { ...previous, pendingText: undefined, message: event.text, insufficient: true };
+            case "done": return { ...previous, phase: "done", pendingText: undefined, message: previous.insufficient ? previous.message : "" };
           }
         });
       });
     } catch (error) {
       if (signal.aborted) return;
+      run.abort();
       forgetSource();
       setCited(null);
       const reason = error instanceof ArticleAnswerError ? error : new ArticleAnswerError("连接暂时不可用，请重试。");
@@ -159,7 +165,7 @@ export default function ArticleCompanion({ id, source, article, initialQuestion,
     controller.current = null;
     forgetSource();
     setCited(null);
-    setAnswer(previous => previous && { ...previous, phase: "stopped", claims: [], message: "已停止本次回答。" });
+    setAnswer(previous => previous && { ...previous, phase: "stopped", claims: [], pendingText: undefined, message: "已停止本次回答。" });
   }
 
   function newChat() {
@@ -201,6 +207,7 @@ export default function ArticleCompanion({ id, source, article, initialQuestion,
           const message = waiting ? "" : turn.message || (turn.claims.length ? "" : "这次未返回可核对的结论。");
           return (
             <ChatExchange key={turn.id} question={turn.question} {...citations}
+              pendingText={turn.pendingText}
               progress={waiting ? turn.message || "正在核对原句…" : undefined}
               selectedIndex={cited?.turnId === turn.id ? cited.index : null}
               onOpen={(claim, index, button) => showSource(turn.id, claim, index, button)}>

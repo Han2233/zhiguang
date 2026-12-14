@@ -34,7 +34,8 @@ public class CommunityAssistantController {
     public record Check(@NotBlank @Pattern(regexp = CONTEXT) String contextId) {}
 
     @PostMapping(value = "/answers", produces = MediaType.TEXT_EVENT_STREAM_VALUE, consumes = MediaType.APPLICATION_JSON_VALUE)
-    public Flux<CommunityAnswer> answer(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody Ask request) {
+    public Flux<CommunityAnswer> answer(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody Ask request,
+                                        @RequestParam(name = "streamText", defaultValue = "false") boolean streamText) {
         long owner = owner(jwt);
         List<Long> ids = null;
         if (request.postIds() != null) {
@@ -46,7 +47,7 @@ public class CommunityAssistantController {
             }
             if (ids.size() != request.postIds().size()) throw invalid();
         }
-        return assistant.answer(owner, request.question().strip(), ids, request.contextId());
+        return assistant.answer(owner, request.question().strip(), ids, request.contextId(), streamText);
     }
 
     @PostMapping("/check")

@@ -126,3 +126,25 @@ test("quote previews match the rendered words and preserve literal code and ambi
   assert.equal(quotePreview(quote, "代码示例 " + quote), quote);
   assert.equal(quotePreview(quote, "文章未包含此句。"), quote);
 });
+
+test("article text deltas survive byte boundaries and can be discarded before a verified claim", async () => {
+  const delta = { type: "delta", text: "正在生成 😊" };
+  const space = { type: "delta", text: " " };
+  const discard = { type: "discard" };
+  assert.deepEqual(
+    await events([delta, space, { ...discard, text: null }, delta, claim, done].map(frame).join(""), 1),
+    [delta, space, discard, delta, claim, done]
+  );
+});
+
+test("article delta cannot bypass quote verification or stream completion", async () => {
+  const delta = { type: "delta", text: "待核对" };
+  const received = [];
+  await assert.rejects(
+    readArticleAnswer(wire([delta, { ...claim, quote: "伪造的原句" }, done].map(frame).join("")),
+      article, event => received.push(event)),
+    /未能完整核对/
+  );
+  assert.deepEqual(received, [delta]);
+  await assert.rejects(events(frame(delta)), /连接已中断/);
+});

@@ -98,6 +98,16 @@
 .excerpt strong { font-weight: 550; }
 .excerpt strong span, .excerpt q { font-size: 13px; font-weight: 400; color: #736c68; }
 .excerpt q { display: block; margin-top: 3px; white-space: pre-wrap; }
+.cursor {
+  display: inline-block;
+  width: 2px;
+  height: .88em;
+  margin-left: 3px;
+  vertical-align: -.05em;
+  border-radius: 2px;
+  background: var(--color-primary);
+  animation: breathe 1.2s infinite ease-in-out;
+}
 .typing { display: inline-flex; gap: 5px; align-items: center; vertical-align: middle; }
 .typing i { width: 6px; height: 6px; background: #e16d42; border-radius: 50%; animation: breathe 1.2s infinite ease-in-out; }
 .typing i:nth-child(2) { animation-delay: .16s; }

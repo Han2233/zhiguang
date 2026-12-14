@@ -177,4 +177,30 @@ class ReadingAnswerTest {
         assertEquals(List.of("error"), types());
         verifyNoInteractions(posts, reader, index, vectors, chat);
     }
+
+    @Test
+    void modelDoesNotProvideTheQuoteUntilAfterTheBrowserReceivesText() {
+        allow();
+        var end = reactor.core.publisher.Sinks.<String>one();
+        generate(Flux.just("{\"text\":\"先选乙").concatWith(end.asMono()));
+        var events = service.answer(17, "问题", SHA, 5, 1024, true)
+                .doOnNext(e -> {
+                    if (e.type().equals("delta")) {
+                        end.tryEmitValue("，更稳定\",\"block\":2,\"quote\":\"乙五次都赶得上。\"}\n");
+                    }
+                }).collectList().block(Duration.ofSeconds(4));
+        assertEquals(List.of("progress","delta","claim","done"), events.stream().map(ReadingEvent::type).toList());
+        assertEquals("先选乙", events.get(1).text());
+        assertEquals("先选乙，更稳定", events.get(2).text());
+    }
+
+    @Test
+    void sourceRevokedBeforeFirstFragmentBlocksEvenThePreview() {
+        allow();
+        when(posts.findSourceById(17L, true)).thenReturn(article, article, source("published", "private", 2));
+        generate(Flux.just("{\"text\":\"不可见").concatWith(Flux.never()));
+        var events = service.answer(17, "问题", SHA, 5, 1024, true).collectList().block(Duration.ofSeconds(4));
+        assertEquals(List.of("progress", "error"), events.stream().map(ReadingEvent::type).toList());
+        assertFalse(events.toString().contains("不可见"));
+    }
 }

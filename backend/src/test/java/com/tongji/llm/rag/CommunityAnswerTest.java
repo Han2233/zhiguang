@@ -187,4 +187,30 @@ class CommunityAnswerTest {
             second.dispose();
         }
     }
+
+    @Test
+    void checksAllArticlesOnEveryVisibleFragmentAndNeverCreatesARevokedContext() {
+        var next = Sinks.<String>one();
+        setup(Flux.just("{\"text\":\"只能看到这部分").concatWith(next.asMono()));
+        var response = service.answer(1, "问题", ids, null, true).doOnNext(event -> {
+            if (event.type().equals("delta")) {
+                doThrow(new CommunityLibrary.SourceChanged()).when(library).verify(rows);
+                next.tryEmitValue("不应再看到");
+            }
+        }).collectList().block(Duration.ofSeconds(4));
+        assertEquals(List.of("progress","progress","sources","delta","error"),
+                response.stream().map(CommunityAnswer::type).toList());
+        assertEquals("只能看到这部分", ((Notice) response.get(3)).text());
+        assertEquals("SOURCE_CHANGED", ((Failure) response.getLast()).code());
+    }
+
+    @Test
+    void brokenMultiSourceQuoteRetractsOnlyItsPreviewAndValidConclusionStillWorks() {
+        var evidence = CommunityEvidence.select(List.of(a, b), "原因");
+        var stream = Flux.just("{\"text\":\"错的", "\",\"citations\":[{\"block\":1,\"quote\":\"没有这句话\"}]}\n",
+                SECOND.substring(0, 12), SECOND.substring(12));
+        var events = writer.decode(stream, evidence, true).collectList().block();
+        assertEquals(List.of("delta", "discard", "delta", "claim"), events.stream().map(CommunityAnswer::type).toList());
+        assertEquals("没有证据表明原因相同", ((Claim) events.getLast()).text());
+    }
 }

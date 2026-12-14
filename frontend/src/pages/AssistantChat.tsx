@@ -88,12 +88,13 @@ type ExchangeProps<T extends Reference> = {
   disabled?: boolean;
   selectedIndex?: number | null;
   progress?: string;
+  pendingText?: string;
   expandSources?: boolean;
   children?: ReactNode;
 };
 
 export function ChatExchange<T extends Reference>({
-  question, passages, references, onOpen, disabled, selectedIndex, progress, expandSources, children
+  question, passages, references, onOpen, disabled, selectedIndex, progress, pendingText, expandSources, children
 }: ExchangeProps<T>) {
   function sourceButton(source: T, index: number, full: boolean) {
     const label = [source.title, (full || !source.title) && (source.preview ?? source.quote)].filter(Boolean).join("，");
@@ -120,7 +121,10 @@ export function ChatExchange<T extends Reference>({
             })}
           </p>)}
           {children}
-          {progress && <span className={styles.typing} role="status" aria-label={progress}>
+          {pendingText && <p data-pending-text aria-live="off">
+            {pendingText}<span className={styles.cursor} aria-hidden="true" />
+          </p>}
+          {progress && !pendingText && <span className={styles.typing} role="status" aria-label={progress}>
             <i /><i /><i />
           </span>}
           {!!references.length && <details className={styles.sources} open={expandSources || undefined}>

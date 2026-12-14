@@ -10,7 +10,7 @@ export async function askSearchAssistant(
   request: SearchAnswerRequest, accessToken: string, signal: AbortSignal,
   onEvent: (event: SearchAnswerEvent) => void
 ) {
-  const response = await fetch(getBaseUrl() + "/api/v1/assistant/answers", {
+  const response = await fetch(getBaseUrl() + "/api/v1/assistant/answers?streamText=true", {
     method: "POST", credentials: "omit", signal,
     headers: { "Accept": "text/event-stream", "Content-Type": "application/json", "Authorization": "Bearer " + accessToken },
     body: JSON.stringify(request)

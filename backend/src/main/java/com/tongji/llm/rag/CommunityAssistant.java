@@ -61,6 +61,10 @@ class CommunityAssistant {
     }
 
     Flux<CommunityAnswer> answer(long owner, String question, List<Long> selection, String contextId) {
+        return answer(owner, question, selection, contextId, false);
+    }
+
+    Flux<CommunityAnswer> answer(long owner, String question, List<Long> selection, String contextId, boolean streamText) {
         return Flux.defer(() -> {
             if (!enabled) return Flux.just(new Failure("error", "UNAVAILABLE", "问知光暂时关闭。"));
             var busy = new Failure("error", "BUSY", "请稍后再问。");
@@ -72,7 +76,7 @@ class CommunityAssistant {
             String status = contextId != null ? "正在复核上一轮的原文…" :
                     selection == null ? "正在检索站内公开知文…" : "正在核对选中的知文…";
             return Flux.<CommunityAnswer>just(new Notice("progress", status))
-                    .concatWith(Flux.defer(() -> prepare(owner, question, selection, contextId))
+                    .concatWith(Flux.defer(() -> prepare(owner, question, selection, contextId, streamText))
                             .subscribeOn(Schedulers.boundedElastic()))
                     .timeout(Duration.ofSeconds(40))
                     .onErrorResume(failure -> {
@@ -92,7 +96,7 @@ class CommunityAssistant {
         });
     }
 
-    private Flux<CommunityAnswer> prepare(long owner, String question, List<Long> ids, String contextId) {
+    private Flux<CommunityAnswer> prepare(long owner, String question, List<Long> ids, String contextId, boolean streamText) {
         Context prior = contextId == null ? null : resume(owner, contextId);
         Mono<Selection> selection;
         if (prior != null) selection = Mono.just(new Selection(prior.dependencies, false));
@@ -108,19 +112,19 @@ class CommunityAssistant {
             return Flux.<CommunityAnswer>just(new Notice("progress", status))
                     .concatWith(library.read(result.rows()).flatMapMany(articles -> {
                         CommunityEvidence evidence = CommunityEvidence.select(articles, question);
-                        return respond(owner, question, history, result.rows(), evidence);
+                        return respond(owner, question, history, result.rows(), evidence, streamText);
                     }));
         });
     }
 
     private Flux<CommunityAnswer> respond(long owner, String question, List<String> history,
-                                          List<CommunitySource> rows, CommunityEvidence evidence) {
+                                          List<CommunitySource> rows, CommunityEvidence evidence, boolean streamText) {
         library.verify(rows);
         var sources = new Sources("sources", evidence.previews());
         Flux<CommunityAnswer> claims = Flux.defer(() -> {
             library.verify(rows);
             if (!generation) return Flux.just(new Notice("insufficient", "AI 总结暂时关闭，仍可查看原文。"));
-            return writer.write(question, history, evidence);
+            return writer.write(question, history, evidence, streamText);
         });
         return Flux.<CommunityAnswer>just(sources)
                 .concatWith(claims.concatMap(claim -> Mono.fromCallable(() -> {

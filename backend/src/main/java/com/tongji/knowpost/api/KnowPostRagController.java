@@ -27,8 +27,9 @@ public class KnowPostRagController {
 
     @PostMapping(value = "/{id}/qa/answer", produces = MediaType.TEXT_EVENT_STREAM_VALUE,
             consumes = MediaType.APPLICATION_JSON_VALUE)
-    public Flux<ReadingEvent> answer(@PathVariable("id") long id, @Valid @RequestBody ReadingRequest body) {
-        return ragQueryService.answer(id, body.question(), body.contentSha256(), 5, 2048);
+    public Flux<ReadingEvent> answer(@PathVariable("id") long id, @Valid @RequestBody ReadingRequest body,
+                                     @RequestParam(name = "streamText", defaultValue = "false") boolean streamText) {
+        return ragQueryService.answer(id, body.question(), body.contentSha256(), 5, 2048, streamText);
     }
 
     /**

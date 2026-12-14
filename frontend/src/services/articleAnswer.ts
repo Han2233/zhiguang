@@ -1,7 +1,10 @@
 import { IncompleteEventStreamError, readSseJson } from "./readSseJson.ts";
 
 export type ArticleClaim = { type: "claim"; text: string; quote: string; line: number; endLine: number };
-type AnswerEvent = ArticleClaim | { type: "progress" | "insufficient"; text: string } | { type: "done" };
+export type ArticleAnswerEvent =
+  | ArticleClaim
+  | { type: "progress" | "insufficient" | "delta"; text: string }
+  | { type: "done" | "discard" };
 
 const retryText = "暂时无法生成回答，请稍后重试。";
 const refreshText = "原文已更新或暂不可读，请刷新后重试。";
@@ -27,11 +30,12 @@ function invalidAnswer(): never {
 }
 
 export async function readArticleAnswer(
-  stream: ReadableStream<Uint8Array>, source: string, onEvent: (event: AnswerEvent) => void
+  stream: ReadableStream<Uint8Array>, source: string, onEvent: (event: ArticleAnswerEvent) => void
 ): Promise<void> {
   const sourceLines = source.split(/\r\n|[\r\n]/);
   let claims = 0;
   let insufficient = false;
+  let draftLength = 0;
 
   try {
     await readSseJson(stream, event => {
@@ -41,6 +45,18 @@ export async function readArticleAnswer(
       if (type === "done") {
         onEvent({ type });
         return true;
+      }
+      if (type === "delta") {
+        if (insufficient || claims >= 3 || typeof text !== "string" || !text.length) return invalidAnswer();
+        draftLength += text.length;
+        if (draftLength > 4096) return invalidAnswer();
+        onEvent({ type, text });
+        return false;
+      }
+      if (type === "discard") {
+        draftLength = 0;
+        onEvent({ type });
+        return false;
       }
       if (typeof text !== "string" || !text.trim()) return invalidAnswer();
       if (type === "progress" && !claims && !insufficient) {
@@ -54,6 +70,7 @@ export async function readArticleAnswer(
         const normalized = quote.replace(/\r\n?/g, "\n");
         if (!sourceLines.slice(line - 1, endLine).join("\n").includes(normalized)) return invalidAnswer();
         claims++;
+        draftLength = 0;
         onEvent({ type, text, quote, line, endLine });
       } else {
         return invalidAnswer();

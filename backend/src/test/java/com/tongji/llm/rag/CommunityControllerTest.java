@@ -74,7 +74,7 @@ class CommunityControllerTest {
 
     @Test
     void sseAndValidationUseTheAuthenticatedIdentity() throws Exception {
-        when(service.answer(37L, "q", List.of(390160067753807872L), null)).thenReturn(Flux.just(
+        when(service.answer(37L, "q", List.of(390160067753807872L), null, false)).thenReturn(Flux.just(
                 new CommunityAnswer.Notice("insufficient", "insufficient"), new CommunityAnswer.Done("done", ID)));
         var request = mvc.perform(post(ANSWERS).accept(MediaType.TEXT_EVENT_STREAM)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -87,5 +87,18 @@ class CommunityControllerTest {
         when(service.valid(37L, ID)).thenReturn(true);
         mvc.perform(post(CHECK).contentType(MediaType.APPLICATION_JSON).content("{\"contextId\":\"" + ID + "\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.valid").value(true));
+    }
+
+    @Test
+    void incrementalTextIsAnOptInOnTheAuthenticatedEndpoint() throws Exception {
+        when(service.answer(37L, "q", null, null, true)).thenReturn(Flux.just(
+                new CommunityAnswer.Notice("delta", "hello"), new CommunityAnswer.Notice("discard", null),
+                new CommunityAnswer.Notice("insufficient", "insufficient"), new CommunityAnswer.Done("done", ID)));
+        var result = mvc.perform(post(ANSWERS + "?streamText=true").accept(MediaType.TEXT_EVENT_STREAM)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"q\"}"))
+                .andExpect(request().asyncStarted()).andReturn();
+        mvc.perform(asyncDispatch(result)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("data:{\"type\":\"delta\",\"text\":\"hello\"}")))
+                .andExpect(content().string(containsString("data:{\"type\":\"discard\"")));
     }
 }
