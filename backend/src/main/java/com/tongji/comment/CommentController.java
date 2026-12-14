@@ -38,7 +38,7 @@ public class CommentController {
     private static final int MAX_BYTES = 8 * 1024;
     private static final int MAX_COMMENT = 500;
     private static final Pattern REQUEST_ID = Pattern.compile("[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
-    private static final Set<String> WRITE_FIELDS = Set.of("body", "parentId", "requestId");
+    private static final Set<String> WRITE_FIELDS = Set.of("body", "parentId", "requestId", "askAssistant");
     private final CommentStore store;
     private final JwtService jwtService;
     private final ObjectMapper json;
@@ -64,6 +64,12 @@ public class CommentController {
     ResponseEntity<Comment> create(@PathVariable("postId") String postId, HttpServletRequest request,
                                    @AuthenticationPrincipal Jwt jwt) {
         return response(store.create(id(postId), author(jwt), read(request)));
+    }
+
+    @PostMapping("/{id}/retry")
+    ResponseEntity<Comment> retry(@PathVariable("postId") String postId, @PathVariable("id") String id,
+                                  @AuthenticationPrincipal Jwt jwt) {
+        return response(store.retry(id(postId), id(id), author(jwt)));
     }
 
     @DeleteMapping("/{id}")
@@ -127,7 +133,9 @@ public class CommentController {
         if (requestId == null || !REQUEST_ID.matcher(requestId).matches()) {
             throw badRequest("评论请求编号无效，请重新发送。");
         }
-        return new Write(body, parentId, requestId.replace("-", ""));
+        JsonNode ask = data.path("askAssistant");
+        if (!ask.isMissingNode() && !ask.isBoolean()) throw badRequest("评论格式有误，请重新发送。");
+        return new Write(body, parentId, requestId.replace("-", ""), ask.asBoolean(false));
     }
 
     private static long id(String value) {

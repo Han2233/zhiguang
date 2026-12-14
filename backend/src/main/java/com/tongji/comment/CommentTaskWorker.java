@@ -1,0 +1,69 @@
+package com.tongji.comment;
+
+import com.tongji.llm.rag.PublicCommentAnswer;
+import jakarta.annotation.PreDestroy;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionalEventListener;
+
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+@Component
+@RequiredArgsConstructor
+@Slf4j
+class CommentTaskWorker {
+    record Queued() {}
+
+    private final CommentTasks tasks;
+    private final PublicCommentAnswer answer;
+    private final ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(2,
+            Thread.ofPlatform().daemon().name("comment-answer-", 1).factory());
+    private final AtomicBoolean queued = new AtomicBoolean();
+
+    @TransactionalEventListener
+    public void submitted(Queued event) {
+        wake();
+    }
+
+    // Jobs live in MySQL. The event saves latency; the sweep recovers missed events and expired leases.
+    @Scheduled(fixedDelayString = "${zhiguang.comment.sweep-ms:25000}")
+    public void wake() {
+        if (pool.isShutdown() || !queued.compareAndSet(false, true)) return;
+        pool.execute(() -> {
+            queued.set(false);
+            try {
+                while (!pool.isShutdown()) {
+                    CommentTasks.Job job = tasks.claim();
+                    if (job == null) break;
+                    run(job);
+                }
+            } catch (RuntimeException unavailable) {
+                log.warn("Comment task store unavailable ({})", unavailable.getClass().getSimpleName());
+            }
+        });
+    }
+
+    // Inference is outside the short claim / completion transactions.
+    void run(CommentTasks.Job job) {
+        try {
+            var result = answer.answer(job.postId(), job.question(), job.parent(), job.root());
+            tasks.succeed(job, result);
+        } catch (RuntimeException failure) {
+            log.warn("Comment task {} failed ({})", job.taskId(), failure.getClass().getSimpleName());
+            tasks.fail(job);
+            if (!pool.isShutdown()) {
+                pool.schedule(this::wake, 5, TimeUnit.SECONDS);
+                pool.schedule(this::wake, 16, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    @PreDestroy
+    void stop() {
+        pool.shutdownNow();
+    }
+}

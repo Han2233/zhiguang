@@ -14,6 +14,7 @@ import FollowButton from "@/components/common/FollowButton";
 
 import ArticleCompanion from "./ArticleCompanion";
 import ArticleDiscussion from "./ArticleDiscussion";
+import CommentSource, { commentSourceAnchor } from "./CommentSource";
 import { LightMark } from "./AssistantChat";
 import { markSourceLines, sourceTargets } from "./articleSource";
 import { assistantOwner, readOpenCitation } from "./searchAssistantSession";
@@ -24,7 +25,8 @@ const CourseDetail = ({ id }: { id?: string }) => {
   const location = useLocation();
   const { tokens, user } = useAuth();
   const owner = assistantOwner(user, tokens?.accessToken);
-  const snapshot = readOpenCitation(owner);
+  const commentSource = commentSourceAnchor(location.hash);
+  const snapshot = commentSource ? null : readOpenCitation(owner);
   const citation = snapshot && snapshot.source.postId === id && snapshot.citationTicket === location.state?.assistantCitation
     ? snapshot : null;
   const [detail, setDetail] = useState<KnowpostDetailResponse | null>(null);
@@ -121,6 +123,9 @@ const CourseDetail = ({ id }: { id?: string }) => {
 
   const returnToAssistant = citation && <button className={styles.searchReturn} type="button"
     onClick={() => navigate(-1)}>返回问知光 ↑</button>;
+  const returnToComment = commentSource && <CommentSource key={location.hash} anchor={commentSource}
+    article={sourceRef} accessToken={tokens?.accessToken} postId={id} content={contentText}
+    ready={!!error || (!!detail && !reading)} isPublic={detail?.visible === "public"} />;
 
   const goBack = () => {
     if (window.history.state?.idx > 0) navigate(-1);
@@ -132,6 +137,7 @@ const CourseDetail = ({ id }: { id?: string }) => {
       <div className={styles.loading}>
         {back}
         {returnToAssistant}
+        {returnToComment}
         {error ? <p role="alert">{error} <button className="ghost-button" onClick={() => setAttempt(attempt + 1)}>重试</button></p>
           : <p role="status">正在载入文章…</p>}
       </div>
@@ -205,11 +211,13 @@ const CourseDetail = ({ id }: { id?: string }) => {
           articleTitle={detail.title} savedId={attempt === 0 ? location.state?.savedChatId : undefined} source={contentText} article={sourceRef} initialQuestion={retryQuestion}
           reload={question => { setRetryQuestion(question); setAttempt(value => value + 1); }} />}
         {detail.visible === "public" && <ArticleDiscussion key={owner ?? "guest"} postId={detail.id}
-          reading={reading} onTotal={setCommentCount} />}
+          reading={reading} onTotal={setCommentCount}
+          isOwner={detail.authorId != null && user != null && String(detail.authorId) === String(user.id)} />}
       </div>
       {location.state?.savedChatId && !reading && !canAsk && !contentError &&
         <p role="alert" className={styles.citationError}>当前文章无法伴读，这条对话暂时无法打开。</p>}
       {returnToAssistant}
+      {returnToComment}
       {images.length > 0 && (
         <dialog ref={dialog} aria-label="图片预览" className={styles.preview}
           onClick={e => { if (e.target === e.currentTarget) dialog.current?.close(); }}

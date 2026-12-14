@@ -139,3 +139,66 @@
   .editor textarea::placeholder { font-size: 14px; }
   .actions { column-gap: 5px; }
 }
+
+.field { min-width: 0; flex: 1; position: relative; }
+.field textarea { width: 100%; }
+.mention, .chip, .candidate, .thinking, .setting, .sources a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.mention, .chip, .candidate, .thinking, .tag, .feedback button, .avatar svg { color: var(--color-primary-strong); }
+.mention, .chip, .candidate { white-space: nowrap; }
+.mention { height: 30px; padding: 0 8px; border-radius: 16px; }
+.chip { margin: 2px 0 3px -4px; border-radius: 9px; padding: 3px 7px; background: #fff0e8; }
+.chip span { font-size: 16px; line-height: 1; margin-left: 1px; }
+.mention:hover, .chip:hover, .candidate:hover { background: #ffe9dc; }
+.mention svg, .candidate svg, .thinking svg, .setting svg, .chip svg { width: 14px; height: 14px; }
+.candidate {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: -9px;
+  z-index: 2;
+  padding: 10px 13px;
+  color: var(--color-text-strong);
+  background: #fff;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  box-shadow: 0 5px 20px #38281d15;
+  font-size: 14px;
+}
+.candidate svg { color: var(--color-primary-strong); }
+.candidate span, .feedback { font-size: 12px; color: var(--color-text-muted); }
+.feedback button { margin-left: 6px; padding: 4px; }
+.thinking { margin: 4px 0; }
+.avatar svg { width: 60%; height: 60%; }
+.sources { display: flex; flex-wrap: wrap; gap: 6px; margin: 7px 0 4px; }
+.sources a {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  gap: 4px;
+  padding: 3px 7px;
+  color: #69554d;
+  background: #f8f5f2;
+  border-radius: 7px;
+}
+.sources a:hover { color: var(--color-primary-strong); background: #fff0e8; }
+.sources span { font-size: 11px; font-variant-numeric: tabular-nums; }
+.sources svg { flex: none; }
+.setting { margin-left: auto; margin-right: 10px; color: var(--color-text-muted); padding: 6px; }
+.setting span { width: 23px; padding: 2px; border-radius: 8px; background: #b2b3b4; }
+.setting span::after { content: ""; display: block; width: 10px; height: 10px; background: white; border-radius: 50%; }
+.setting[aria-pressed=true] span { background: var(--color-primary-strong); }
+.setting[aria-pressed=true] span::after { margin-left: auto; }
+@media (prefers-reduced-motion: no-preference) {
+  .thinking svg { animation: glimmer 1.5s ease-in-out infinite alternate; }
+  @keyframes glimmer { to { opacity: .4; transform: scale(.8); } }
+}
+@media (max-width: 480px) {
+  .content .mention span { display: none; }
+  .content .mention svg { width: 17px; height: 17px; }
+  .chip { font-size: 11px; gap: 3px; }
+  .mention { padding: 0 5px; }
+}

@@ -7,7 +7,7 @@ export type Thread = {
   // undefined means we only have selected replies, null means the last page has arrived.
   cursor?: string | null;
 };
-export type Discussion = { threads: Thread[]; total: number; cursor?: string | null };
+export type Discussion = { threads: Thread[]; total: number; cursor?: string | null; assistantEnabled?: boolean };
 
 export function commentAnchor(hash: string) {
   const match = /^#(comment|reply)=([1-9]\d{0,18})$/.exec(hash);
@@ -24,20 +24,32 @@ function thread(root: PostComment): Thread {
   return { root, replies: [], open: false };
 }
 
+export function applyPath(state: Discussion, path: CommentPath): Discussion {
+  const { root, parent, target, assistantReply } = path;
+  const incoming = [parent, target, assistantReply].filter((item): item is PostComment =>
+    item != null && item.id !== root.id);
+  const threads = state.threads.map(item => {
+    if (item.root.id !== root.id) return item;
+    const replies = mergeReplies(item.replies, incoming);
+    return { ...item, root, replies, open: item.open || !!assistantReply };
+  });
+  return { ...state, threads, total: path.total ?? state.total };
+}
+
+export function awaitingAnswers(state?: Discussion): string[] {
+  return state?.threads.flatMap(({ root, replies, open }) => [root, ...(open ? replies : [])])
+    .filter(item => item.assistantStatus === "pending" || item.assistantStatus === "running")
+    .map(item => item.id) ?? [];
+}
+
 // Direct links can point to a root or reply well past the first page. Keep its path
 // visible, then merge ordinary pages by ID without walking every preceding page.
 export function firstPage(page: CommentPage, path?: CommentPath): Discussion {
   const threads = page.items.filter(item => item.id !== path?.root.id).map(thread);
-  if (path) {
-    const pinned = thread(path.root);
-    if (path.target.id !== path.root.id) {
-      const parent = path.parent && path.parent.id !== path.root.id ? [path.parent] : [];
-      pinned.replies = mergeReplies(parent, [path.target]);
-      pinned.open = true;
-    }
-    threads.unshift(pinned);
-  }
-  return { threads, total: page.total, cursor: page.nextCursor };
+  const state = { threads, total: page.total, cursor: page.nextCursor, assistantEnabled: page.assistantEnabled };
+  if (!path) return state;
+  threads.unshift({ ...thread(path.root), open: path.target.id !== path.root.id });
+  return applyPath(state, path);
 }
 
 export function moreComments(state: Discussion, page: CommentPage, rootId?: string): Discussion {
@@ -49,7 +61,7 @@ export function moreComments(state: Discussion, page: CommentPage, rootId?: stri
   }
   const known = new Set(state.threads.map(item => item.root.id));
   const rows = page.items.filter(item => !known.has(item.id)).map(thread);
-  return { total: page.total, cursor: page.nextCursor, threads: [...state.threads, ...rows] };
+  return { ...state, total: page.total, cursor: page.nextCursor, threads: [...state.threads, ...rows] };
 }
 
 export function posted(state: Discussion, comment: PostComment): Discussion {
@@ -65,17 +77,31 @@ export function posted(state: Discussion, comment: PostComment): Discussion {
 }
 
 export function removed(state: Discussion, comment: PostComment): Discussion {
+  let count = 1;
   const threads = state.threads.flatMap(item => {
     if (item.root.id !== comment.rootId) return [item];
     const deletingRoot = comment.id === item.root.id;
+    const invalid = new Set([comment.id]);
+    for (const reply of item.replies) {
+      if (reply.parentId === comment.id && (reply.assistantStatus || reply.assistantReplyId)) invalid.add(reply.id);
+    }
+    const stale = item.replies.filter(reply => reply.assistant && (deletingRoot || invalid.has(reply.parentId!)));
+    count += stale.length;
+    const replyCount = Math.max(0, item.root.replyCount - Number(!deletingRoot) - stale.length);
     const root: PostComment = deletingRoot
       ? { id: item.root.id, rootId: item.root.id, createdAt: item.root.createdAt, deleted: true,
-          isAuthor: false, mine: false, replyCount: item.root.replyCount }
-      : { ...item.root, replyCount: Math.max(0, item.root.replyCount - 1) };
+          isAuthor: false, mine: false, replyCount }
+      : { ...item.root, replyCount };
     if (root.deleted && !root.replyCount) return [];
-    const replies = item.replies.filter(reply => reply.id !== comment.id)
-      .map(reply => reply.parentId === comment.id ? { ...reply, replyToName: "已删除" } : reply);
+    const replies = item.replies.filter(reply => reply.id !== comment.id && !stale.includes(reply))
+      .map((reply): PostComment => {
+        const next = reply.parentId === comment.id ? { ...reply, replyToName: "已删除" } : reply;
+        if ((deletingRoot || invalid.has(reply.id)) && (reply.assistantStatus || reply.assistantReplyId)) {
+          return { ...next, assistantReplyId: null, assistantStatus: reply.mine ? "cancelled" : null };
+        }
+        return next;
+      });
     return [{ ...item, root, replies }];
   });
-  return { ...state, total: Math.max(0, state.total - 1), threads };
+  return { ...state, total: Math.max(0, state.total - count), threads };
 }

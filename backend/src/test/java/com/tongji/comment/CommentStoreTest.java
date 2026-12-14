@@ -1,6 +1,11 @@
 package com.tongji.comment;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tongji.auth.token.JwtService;
 import com.tongji.comment.CommentStore.Comment;
+import com.tongji.knowpost.model.CommunitySource;
+import com.tongji.llm.rag.CommunityAnswer.Source;
+import com.tongji.llm.rag.PublicCommentAnswer.Result;
 import com.tongji.comment.CommentStore.Problem;
 import com.tongji.comment.CommentStore.Write;
 import org.h2.jdbcx.JdbcDataSource;
@@ -11,7 +16,9 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,6 +29,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class CommentStoreTest {
     private static final long POST = 388302262587494400L;
@@ -29,6 +38,9 @@ class CommentStoreTest {
     private final AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
     private JdbcTemplate jdbc;
     private CommentStore store;
+    private CommentTasks tasks;
+    private CommentAssistantControls controls;
+    private final JwtService jwtService = mock(JwtService.class);
 
     @BeforeEach
     void setup() throws Exception {
@@ -38,20 +50,50 @@ class CommentStoreTest {
         jdbc.execute("CREATE TABLE users (id BIGINT PRIMARY KEY, nickname VARCHAR(64), avatar VARCHAR(100))");
         jdbc.execute("""
                 CREATE TABLE know_posts (id BIGINT PRIMARY KEY, creator_id BIGINT NOT NULL,
-                    status VARCHAR(16) NOT NULL, visible VARCHAR(32) NOT NULL)
+                    status VARCHAR(16) NOT NULL, visible VARCHAR(32) NOT NULL,
+                    title VARCHAR(256), content_url VARCHAR(512), content_sha256 VARCHAR(64), content_etag VARCHAR(128))
                 """);
-        String migration = Files.readString(Path.of("db/migrations/20261215_comments.sql"));
-        // Strip storage and collation directives unsupported by the H2 MySQL-compatible parser.
-        jdbc.execute(migration.replace(" CHARACTER SET ascii COLLATE ascii_bin", "")
-                .replace(" ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci", ""));
+        migrate("20261119_feed_versions.sql");
+        migrate("20261215_comments.sql");
+        migrate("20261215_comment_assistant.sql");
+        migrate("20261215_comment_controls.sql");
         jdbc.update("INSERT INTO users VALUES (1, '知文作者', '/author.jpg'), (2, '读者', '/reader.jpg')");
-        jdbc.update("INSERT INTO know_posts VALUES (?, 1, 'published', 'public'), (?, 2, 'published', 'public')",
+        jdbc.update("""
+                INSERT INTO know_posts (id, creator_id, status, visible)
+                VALUES (?, 1, 'published', 'public'), (?, 2, 'published', 'public')
+                """,
                 POST, OTHER_POST);
         context.register(TransactionConfig.class);
         context.registerBean(JdbcTransactionManager.class, () -> new JdbcTransactionManager(dataSource));
-        context.registerBean(CommentStore.class, () -> new CommentStore(jdbc));
+        var json = new ObjectMapper();
+        context.registerBean(CommentTasks.class, () -> new CommentTasks(jdbc, json, context));
+        context.registerBean(CommentStore.class, () -> new CommentStore(jdbc, context.getBean(CommentTasks.class), json));
+        context.registerBean(CommentAssistantControls.class,
+                () -> new CommentAssistantControls(jwtService, jdbc, context.getBean(CommentStore.class)));
         context.refresh();
         store = context.getBean(CommentStore.class);
+        tasks = context.getBean(CommentTasks.class);
+        controls = context.getBean(CommentAssistantControls.class);
+    }
+
+    private void migrate(String fileName) throws Exception {
+        String migration = Files.readString(Path.of("db/migrations", fileName));
+        // H2 binds strings as JSON string literals. TEXT preserves the MySQL connector wire format.
+        for (String statement : migration.replaceAll("(?m)^--.*$", "")
+                .replace(" CHARACTER SET ascii COLLATE ascii_bin", "")
+                .replace(" ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci", "")
+                .replace(" ENGINE=InnoDB", "").replace("assistant_citations JSON", "assistant_citations TEXT")
+                .split(";")) {
+            if (statement.isBlank()) continue;
+            if (statement.contains("MODIFY author_id") && statement.contains("ADD assistant_task_id")) {
+                // MySQL accepts a comma-separated ALTER list. Apply the same schema transitions individually in H2.
+                String alter = statement.substring(0, statement.indexOf("MODIFY"));
+                var changes = statement.substring(statement.indexOf("MODIFY")).split(",\\s*(?=MODIFY|ADD)");
+                for (String change : changes) jdbc.execute(alter + change);
+            } else {
+                jdbc.execute(statement);
+            }
+        }
     }
 
     @AfterEach
@@ -167,6 +209,191 @@ class CommentStoreTest {
         store.delete(POST, id(saved), 1L);
         assertStatus(HttpStatus.CONFLICT, () -> store.create(POST, 1, write));
         assertNull(jdbc.queryForObject("SELECT body FROM knowpost_comment WHERE id = ?", String.class, id(saved)));
+    }
+
+    @Test
+    void explicitMentionQueuesOnceAndPublishesOneCitedReply() {
+        Comment noisy = create(POST, 1L, null, "只输入 @知光");
+        assertNull(noisy.assistantStatus());
+        assertNull(tasks.claim());
+
+        Write explicit = new Write("怎么开始学习？", null, key(), true);
+        Comment root = store.create(POST, 1L, explicit);
+        assertEquals("pending", root.assistantStatus());
+        assertEquals(root.id(), store.create(POST, 1L, explicit).id());
+        assertStatus(HttpStatus.CONFLICT, () -> store.create(POST, 1L,
+                new Write(explicit.body(), null, explicit.requestId(), false)));
+        var job = tasks.claim();
+        assertEquals(id(root), job.triggerId());
+        assertEquals(root.body(), job.question());
+        assertNull(job.root());
+        assertNull(job.parent());
+        assertEquals("running", store.locate(POST, id(root), 1L).target().assistantStatus());
+        assertNull(store.locate(POST, id(root), 2L).target().assistantStatus());
+        assertNull(tasks.claim());
+
+        var answer = answer(POST);
+        tasks.succeed(job, answer);
+        tasks.succeed(job, answer);
+        var location = store.locate(POST, id(root), 1L);
+        assertEquals("succeeded", location.target().assistantStatus());
+        assertEquals(3, location.total());
+        assertEquals(1, location.root().replyCount());
+        assertTrue(location.assistantReply().assistant());
+        assertEquals("知光", location.assistantReply().authorName());
+        assertNull(location.assistantReply().authorId());
+        assertEquals(answer.citations(), location.assistantReply().citations());
+        assertStatus(HttpStatus.NOT_FOUND, () -> store.delete(POST, id(location.assistantReply()), 1L));
+    }
+
+    @Test
+    void withdrawalOfReplySourceOrArticleHidesPublishedAnswerFromAllReadPaths() {
+        Comment context = create(POST, 2L, null, "读者的讨论");
+        Comment prompt = store.create(POST, 1L, new Write("和另一篇相比？", id(context), key(), true));
+        var job = tasks.claim();
+        assertEquals(context.body(), job.parent());
+        assertNull(job.root());
+        tasks.succeed(job, answer(POST, OTHER_POST));
+        Comment reply = store.locate(POST, id(prompt), null).assistantReply();
+        assertNotNull(reply);
+        jdbc.update("UPDATE know_posts SET visible = 'private' WHERE id = ?", OTHER_POST);
+        assertEquals(2, store.list(POST, null, null, 10, null).total());
+        assertStatus(HttpStatus.NOT_FOUND, () -> store.locate(POST, id(reply), null));
+        var location = store.locate(POST, id(prompt), 1L);
+        assertNull(location.assistantReply());
+        assertEquals("cancelled", location.target().assistantStatus());
+        assertEquals(1, location.root().replyCount());
+
+        store.delete(POST, id(context), 2L);
+        assertEquals(1, store.list(POST, null, null, 10, null).total());
+        assertNull(jdbc.queryForObject("SELECT body FROM knowpost_comment WHERE id = ?", String.class, id(reply)));
+    }
+
+    @Test
+    void reclaimedLeaseRejectsOldCompletionAndRechecksVersionsBeforePublication() {
+        Comment root = store.create(POST, 1L, new Write("请解释文章", null, key(), true));
+        var first = tasks.claim();
+        jdbc.update("UPDATE knowpost_comment_task SET lease_until_ms = 1 WHERE id = ?", first.taskId());
+        var next = tasks.claim();
+        assertTrue(next.generation() > first.generation());
+        tasks.succeed(first, answer(POST));
+        assertNull(store.locate(POST, id(root), 1L).assistantReply());
+
+        var old = answer(POST);
+        jdbc.update("UPDATE know_posts SET title = '新题名' WHERE id = ?", POST);
+        tasks.succeed(next, old);
+        var location = store.locate(POST, id(root), 1L);
+        assertNull(location.assistantReply());
+        assertEquals("cancelled", location.target().assistantStatus());
+    }
+
+    @Test
+    void retriesExhaustAutomaticallyAndOnlyTheRequesterCanRequeue() {
+        Comment root = store.create(POST, 1L, new Write("问题", null, key(), true));
+        for (int i = 1; i <= 3; i++) {
+            var job = tasks.claim();
+            assertEquals(i, job.attempt());
+            tasks.fail(job);
+            jdbc.update("UPDATE knowpost_comment_task SET ready_at_ms = 0 WHERE id = ?", job.taskId());
+        }
+        assertEquals("failed", store.locate(POST, id(root), 1L).target().assistantStatus());
+        assertStatus(HttpStatus.NOT_FOUND, () -> store.retry(POST, id(root), 2L));
+        assertEquals("pending", store.retry(POST, id(root), 1L).assistantStatus());
+        var retry = tasks.claim();
+        assertEquals(1, retry.attempt());
+        store.delete(POST, id(root), 1L);
+        tasks.succeed(retry, answer(POST));
+        assertEquals(0, store.list(POST, null, null, 10, null).total());
+    }
+
+    @Test
+    void quotaAndArticleOptOutRollBackOnlyAssistantRequests() {
+        Comment root = create(POST, 1L, null, "根楼");
+        for (int i = 0; i < 5; i++) {
+            store.create(POST, 1L, new Write("问题", id(root), key(), true));
+        }
+        assertStatus(HttpStatus.TOO_MANY_REQUESTS,
+                () -> store.create(POST, 1L, new Write("第六个问题", id(root), key(), true)));
+        assertEquals(6, store.list(POST, null, null, 10, null).total());
+        jdbc.update("INSERT INTO knowpost_assistant_disabled (post_id) VALUES (?)", POST);
+        assertFalse(store.list(POST, null, null, 10, null).assistantEnabled());
+        assertStatus(HttpStatus.CONFLICT,
+                () -> store.create(POST, 1L, new Write("关闭后不能问", null, key(), true)));
+        assertNull(tasks.claim());
+        assertEquals(7, store.locate(POST, id(create(POST, 1L, root, "普通回复")), null).total());
+    }
+
+    @Test
+    void ownerCanDisableAndReenableWhileRevokingPendingAndRunningTasks() {
+        Comment completed = store.create(POST, 2L, new Write("已回答", null, key(), true));
+        tasks.succeed(tasks.claim(), answer(POST));
+        Comment running = store.create(POST, 2L, new Write("进行中", null, key(), true));
+        var lease = tasks.claim();
+        Comment pending = store.create(POST, 2L, new Write("待处理", null, key(), true));
+        Jwt owner = token(1L, "access");
+        Jwt reader = token(2L, "access");
+
+        assertControlStatus(HttpStatus.UNAUTHORIZED, () -> controls.setEnabled(POST, false, null));
+        assertControlStatus(HttpStatus.NOT_FOUND, () -> controls.setEnabled(POST, false, reader));
+        assertTrue(store.list(POST, null, null, 10, null).assistantEnabled());
+        controls.setEnabled(POST, false, owner);
+        controls.setEnabled(POST, false, owner);
+        assertFalse(store.list(POST, null, null, 10, null).assistantEnabled());
+
+        assertEquals("cancelled", store.locate(POST, id(running), 2L).target().assistantStatus());
+        assertEquals("cancelled", store.locate(POST, id(pending), 2L).target().assistantStatus());
+        tasks.succeed(lease, answer(POST));
+        assertNull(store.locate(POST, id(running), 2L).assistantReply());
+        assertNotNull(store.locate(POST, id(completed), null).assistantReply());
+
+        controls.setEnabled(POST, true, owner);
+        assertTrue(store.list(POST, null, null, 10, null).assistantEnabled());
+        assertNull(tasks.claim());
+        assertEquals("pending", store.create(POST, 2L, new Write("重新开启后提问", null, key(), true))
+                .assistantStatus());
+    }
+
+    @Test
+    void reportsRequireAnAuthenticatedReaderAndAVisibleAiReplyAndDeduplicate() {
+        Comment prompt = store.create(POST, 2L, new Write("请知光解释", null, key(), true));
+        tasks.succeed(tasks.claim(), answer(POST));
+        long replyId = id(store.locate(POST, id(prompt), null).assistantReply());
+        Jwt reader = token(2L, "access");
+        assertControlStatus(HttpStatus.UNAUTHORIZED, () -> controls.report(POST, replyId, token(2L, "refresh")));
+        assertControlStatus(HttpStatus.NOT_FOUND, () -> controls.report(POST, id(prompt), reader));
+        assertControlStatus(HttpStatus.NOT_FOUND, () -> controls.report(OTHER_POST, replyId, reader));
+
+        controls.report(POST, replyId, reader);
+        controls.report(POST, replyId, reader);
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM knowpost_assistant_report WHERE comment_id = ?",
+                Integer.class, replyId));
+        controls.report(POST, replyId, token(1L, "access"));
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM knowpost_assistant_report WHERE comment_id = ?",
+                Integer.class, replyId));
+        store.delete(POST, id(prompt), 2L);
+        assertControlStatus(HttpStatus.NOT_FOUND, () -> controls.report(POST, replyId, reader));
+    }
+
+    private Jwt token(long userId, String type) {
+        Jwt jwt = mock(Jwt.class);
+        when(jwtService.extractUserId(jwt)).thenReturn(userId);
+        when(jwtService.extractTokenType(jwt)).thenReturn(type);
+        return jwt;
+    }
+
+    private static void assertControlStatus(HttpStatus expected, Runnable action) {
+        assertEquals(expected, assertThrows(ResponseStatusException.class, action::run).getStatusCode());
+    }
+
+    private static Result answer(Long... ids) {
+        List<CommunitySource> sources = java.util.Arrays.stream(ids)
+                .map(id -> new CommunitySource(id, id == POST ? 1L : 2L, null, null, null,
+                        null, null, null, null, 0L))
+                .toList();
+        var source = sources.getFirst();
+        return new Result("作者建议从借书台开始。",
+                List.of(new Source(source.id().toString(), "题名", "作者", source.version(),
+                        "a".repeat(64), "借书台项目", 1, 1)), sources);
     }
 
     private Comment create(long post, long author, Comment parent, String text) {

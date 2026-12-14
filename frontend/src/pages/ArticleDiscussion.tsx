@@ -6,18 +6,20 @@ import { ApiError } from "@/services/apiClient";
 import { commentsFor, type CommentDraft, type PostComment } from "@/services/comments";
 import CommentComposer from "./CommentComposer";
 import CommentRow, { CommentAvatar } from "./CommentRow";
-import { commentAnchor, firstPage, moreComments, posted, removed, type Discussion, type Thread } from "./discussion";
+import { LightMark } from "./AssistantChat";
+import { applyPath, awaitingAnswers, commentAnchor, firstPage, moreComments, posted, removed, type Discussion, type Thread } from "./discussion";
 import styles from "./ArticleDiscussion.module.css";
 
 type Props = {
   postId: string;
   reading: boolean;
+  isOwner?: boolean;
   onTotal: (total?: number) => void;
 };
 
-export default function ArticleDiscussion({ postId, reading, onTotal }: Props) {
+export default function ArticleDiscussion({ postId, reading, onTotal, isOwner }: Props) {
   const { tokens, user } = useAuth();
-  const { hash, pathname, search } = useLocation();
+  const { hash, pathname, search, key } = useLocation();
   const navigate = useNavigate();
   const api = commentsFor(postId, tokens?.accessToken);
   const [state, setState] = useState<Discussion>();
@@ -30,6 +32,8 @@ export default function ArticleDiscussion({ postId, reading, onTotal }: Props) {
   const session = useRef<AbortController>();
   const writing = useRef(false);
   const busy = !!pending;
+  const enabled = state?.assistantEnabled !== false;
+  const waiting = awaitingAnswers(state).join(",");
 
   useEffect(() => { onTotal(state?.total); }, [onTotal, state?.total]);
 
@@ -67,7 +71,48 @@ export default function ArticleDiscussion({ postId, reading, onTotal }: Props) {
     };
     queueMicrotask(load);
     return () => controller.abort();
-  }, [postId, hash, refresh]);
+  }, [postId, hash, key, refresh, tokens?.accessToken]);
+
+  // Only the requester receives a job state. Check one visible question at a time
+  // and stop as soon as the server returns its final reply or the user leaves.
+  useEffect(() => {
+    if (!waiting || busy) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const ids = waiting.split(",");
+    let index = 0;
+    let timer: number;
+    let fetching = false;
+    async function poll() {
+      if (signal.aborted || fetching || document.visibilityState === "hidden") return;
+      fetching = true;
+      try {
+        const path = await api.locate(ids[index++ % ids.length], signal);
+        if (!signal.aborted) setState(current => current && applyPath(current, path));
+      } catch (reason) {
+        if (signal.aborted) return;
+        if (reason instanceof ApiError && reason.status === 404) {
+          setRefresh(number => number + 1);
+          return;
+        }
+        if (reason instanceof ApiError && reason.status === 401) return;
+      } finally {
+        fetching = false;
+      }
+      if (!signal.aborted) timer = window.setTimeout(poll, 1800);
+    }
+    function resume() {
+      window.clearTimeout(timer);
+      if (document.visibilityState !== "hidden") timer = window.setTimeout(poll, 250);
+    }
+    timer = window.setTimeout(poll, 1400);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [postId, tokens?.accessToken, waiting, busy]);
 
   useEffect(() => {
     if (!jump || reading) return;
@@ -129,9 +174,48 @@ export default function ArticleDiscussion({ postId, reading, onTotal }: Props) {
     return change("delete", async (signal, current) => {
       await api.remove(comment.id, signal);
       if (signal.aborted) return;
-      setState(removed(current, comment));
+      const next = removed(current, comment);
+      setState(next);
       if (replyId === comment.id) setReplyId("");
+      // A withdrawn question can also hide AI answers on later pages.
+      // Reconcile just this thread so open replies and other drafts stay in place.
+      const thread = next.threads.find(row => row.root.id === comment.rootId);
+      if (!thread || thread.root.replyCount <= thread.replies.filter(reply => !reply.deleted).length) return;
+      try {
+        const path = await api.locate(comment.rootId, signal);
+        if (!signal.aborted) setState({ ...next, total: path.total ?? next.total, threads: next.threads.map(row =>
+          row === thread ? { ...row, root: path.root } : row) });
+      } catch (reason) {
+        if (!signal.aborted && reason instanceof ApiError && reason.status === 404) setRefresh(n => n + 1);
+      }
     });
+  }
+
+  async function retry(comment: PostComment) {
+    await change("retry", async (signal, current) => {
+      const updated = await api.retry(comment.id, signal);
+      if (signal.aborted) return;
+      const root = current.threads.find(item => item.root.id === updated.rootId)?.root;
+      if (root) setState(applyPath(current, { root: updated.parentId ? root : updated, target: updated }));
+    });
+  }
+
+  function report(comment: PostComment) {
+    return change("report", signal => api.report(comment.id, signal));
+  }
+
+  async function toggleAssistant() {
+    if (enabled && !window.confirm("关闭本篇 @知光？正在生成的回复也会停止。")) return;
+    try {
+      await change("setting", async (signal, current) => {
+        await api.setEnabled(!enabled, signal);
+        if (signal.aborted) return;
+        setState({ ...current, assistantEnabled: !enabled });
+        setRefresh(n => n + 1);
+      });
+    } catch {
+      setError("未能更新 @知光 设置。");
+    }
   }
 
   function toggle(thread: Thread) {
@@ -141,8 +225,10 @@ export default function ArticleDiscussion({ postId, reading, onTotal }: Props) {
       item === thread ? { ...item, open: !item.open } : item) });
   }
 
-  const row = (item: PostComment) => (
-    <CommentRow key={item.id} item={item} busy={busy} selected={item.id === highlight}
+  const row = (item: PostComment, thread: Thread) => (
+    <CommentRow key={item.id} item={item} postId={postId} busy={busy} selected={item.id === highlight}
+      enabled={enabled && !thread.root.deleted} retry={retry} report={tokens ? report : undefined}
+      hasAnswer={thread.open && thread.replies.some(reply => reply.id === item.assistantReplyId)}
       replying={replyId === item.id} reply={reply} publish={publish} remove={remove} />
   );
 
@@ -150,6 +236,11 @@ export default function ArticleDiscussion({ postId, reading, onTotal }: Props) {
     <section id="comments" tabIndex={-1} className={styles.discussion} aria-labelledby="comments-heading">
       <header className={styles.heading}>
         <h2 id="comments-heading">评论{state && <span>{state.total}</span>}</h2>
+        {isOwner && state && <button type="button" className={styles.setting} disabled={busy}
+          aria-pressed={enabled} aria-label={(enabled ? "关闭" : "开启") + "本篇 @知光"}
+          title={(enabled ? "关闭" : "开启") + "本篇 @知光"} onClick={toggleAssistant}>
+          <LightMark />@知光<span />
+        </button>}
         <button className={styles.icon} type="button" aria-label="刷新评论" title="刷新评论" disabled={busy}
           onClick={() => setRefresh(n => n + 1)}>
           <RefreshIcon width={17} height={17} aria-hidden />
@@ -158,7 +249,7 @@ export default function ArticleDiscussion({ postId, reading, onTotal }: Props) {
       <div className={styles.start}>
         {tokens && user ? <>
           <CommentAvatar name={user.nickname} avatar={user.avatar} />
-          <CommentComposer busy={busy || !state} publish={publish} />
+          <CommentComposer enabled={enabled} busy={busy || !state} publish={publish} />
         </> : <>
           <span className={styles.avatar}><ProfileIcon width={21} height={21} aria-hidden /></span>
           <button className={styles.login} type="button"
@@ -176,9 +267,9 @@ export default function ArticleDiscussion({ postId, reading, onTotal }: Props) {
         const loading = pending === "more-" + root.id;
         const remaining = root.replyCount - replies.filter(item => !item.deleted).length;
         return <div key={root.id} className={styles.thread}>
-          {row(root)}
+          {row(root, thread)}
           {root.replyCount > 0 && <div className={styles.replies}>
-            {open && replies.map(row)}
+            {open && replies.map(item => row(item, thread))}
             <div className={styles.expand}>
               {open && (cursor || (cursor === undefined && remaining > 0)) &&
                 <button type="button" disabled={busy} onClick={() => void more(thread)}>

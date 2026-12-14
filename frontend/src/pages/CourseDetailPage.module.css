@@ -41,9 +41,9 @@
 .markdown th { background:var(--color-surface-soft); }
 .markdown hr { border:0; border-top:1px solid var(--color-border); margin:1.8em 0; }
 .mobileCompanion { display:none; }
-.markdown :is([data-cited], [data-search-cited]) { background:#fff0d9; outline:2px solid #d78445; outline-offset:3px; border-radius:3px; }
-.markdown pre:is([data-cited], [data-search-cited]) { background:#382d20; }
-.markdown tr:is([data-cited], [data-search-cited]) > * { background:#fff0d9; }
+.markdown :is([data-cited], [data-search-cited], [data-comment-cited]) { background:#fff0d9; outline:2px solid #d78445; outline-offset:3px; border-radius:3px; }
+.markdown pre:is([data-cited], [data-search-cited], [data-comment-cited]) { background:#382d20; }
+.markdown tr:is([data-cited], [data-search-cited], [data-comment-cited]) > * { background:#fff0d9; }
 .tools { display:flex; gap:3px; align-items:center; }
 .tools .quickAsk { color:var(--color-primary-strong); background:#fff3eb; border-radius:12px; font-size:13px; padding:3px 10px; }
 .tools .quickAsk:disabled { color:var(--color-text-muted); }
@@ -85,13 +85,17 @@
   .returnAnswer { bottom:calc(72px + env(safe-area-inset-bottom)); }
 }
 
-.searchReturn { position:fixed; z-index:20; right:var(--gutter); bottom:calc(24px + env(safe-area-inset-bottom));
-  padding:10px 16px; border-radius:24px; box-shadow:var(--shadow-card); color:white; background:var(--color-primary-strong); font-size:13px; font-weight:650; }
+.searchReturn, .commentSource { position:fixed; z-index:20; right:var(--gutter); bottom:calc(24px + env(safe-area-inset-bottom)); }
+.searchReturn, .commentSource a { padding:10px 16px; border-radius:24px; box-shadow:var(--shadow-card);
+  color:white; background:var(--color-primary-strong); font-size:13px; font-weight:650; }
+.commentSource { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; left:var(--gutter); pointer-events:none; }
+.commentSource a { pointer-events:auto; }
+.commentSource span { padding:8px 12px; color:#9e321b; background:#fff5ee; border-radius:12px; font-size:13px; }
 .citationError { font-size:14px; color:#9e321b; }
 @media(max-width:940px) {
-  .reader:has(.markdown [data-cited]) ~ .searchReturn { bottom:calc(69px + env(safe-area-inset-bottom)); }
+  .reader:has(.markdown [data-cited]) ~ :is(.searchReturn, .commentSource) { bottom:calc(69px + env(safe-area-inset-bottom)); }
 }
 @media(max-width:720px) {
-  .searchReturn { bottom:calc(72px + env(safe-area-inset-bottom)); }
-  .reader:has(.markdown [data-cited]) ~ .searchReturn { bottom:calc(119px + env(safe-area-inset-bottom)); }
+  .searchReturn, .commentSource { bottom:calc(72px + env(safe-area-inset-bottom)); }
+  .reader:has(.markdown [data-cited]) ~ :is(.searchReturn, .commentSource) { bottom:calc(119px + env(safe-area-inset-bottom)); }
 }

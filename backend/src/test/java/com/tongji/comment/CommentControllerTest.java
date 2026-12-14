@@ -94,6 +94,26 @@ class CommentControllerTest {
         verifyNoMoreInteractions(store);
     }
 
+    @Test
+    void mentionRequiresABooleanAndCanOnlyBeRetriedWithAnAccessCredential() throws Exception {
+        mvc.perform(post(COMMENTS + "/7/retry")).andExpect(status().isUnauthorized());
+        jwt("access");
+        for (String value : List.of("true", "false")) {
+            String body = VALID.replace("{", "{\"askAssistant\":" + value + ",");
+            mvc.perform(post(COMMENTS).contentType(APPLICATION_JSON).content(body)).andExpect(status().isOk());
+            verify(store).create(POST, 2L, new Write("谢谢补充", null, KEY.replace("-", ""),
+                    Boolean.parseBoolean(value)));
+        }
+        for (String value : List.of("null", "1", "\"true\"")) {
+            String body = VALID.replace("{", "{\"askAssistant\":" + value + ",");
+            mvc.perform(post(COMMENTS).contentType(APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(post(COMMENTS + "/7/retry")).andExpect(status().isOk());
+        verify(store).retry(POST, 7L, 2L);
+        verifyNoMoreInteractions(store);
+    }
+
     private void jwt(String type) {
         Jwt jwt = mock(Jwt.class);
         SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken(jwt, ""));

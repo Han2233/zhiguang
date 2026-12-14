@@ -140,17 +140,76 @@ CREATE TABLE IF NOT EXISTS knowpost_comment (
     post_id BIGINT UNSIGNED NOT NULL,
     root_id BIGINT UNSIGNED NULL,
     parent_id BIGINT UNSIGNED NULL,
-    author_id BIGINT UNSIGNED NOT NULL,
-    request_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    author_id BIGINT UNSIGNED NULL,
+    request_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
     body VARCHAR(500) NULL,
+    assistant_task_id BIGINT UNSIGNED NULL,
+    assistant_citations JSON NULL,
     created_at_ms BIGINT UNSIGNED NOT NULL,
     deleted_at_ms BIGINT UNSIGNED NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uk_comment_author_request (author_id, request_id),
+    UNIQUE KEY uk_comment_assistant_task (assistant_task_id),
     KEY ix_comment_post_root_created (post_id, root_id, created_at_ms, id),
     KEY ix_comment_post_live (post_id, deleted_at_ms),
     CONSTRAINT fk_comment_post FOREIGN KEY (post_id) REFERENCES know_posts(id),
     CONSTRAINT fk_comment_author FOREIGN KEY (author_id) REFERENCES users(id),
     CONSTRAINT ck_comment_thread CHECK ((root_id IS NULL) = (parent_id IS NULL)),
+    CONSTRAINT ck_comment_identity CHECK (
+        (assistant_task_id IS NULL AND author_id IS NOT NULL AND request_id IS NOT NULL)
+        OR (assistant_task_id IS NOT NULL AND author_id IS NULL AND request_id IS NULL)
+    ),
     CONSTRAINT ck_comment_body CHECK ((body IS NULL) = (deleted_at_ms IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Apply after 20261119_feed_versions.sql and 20261215_comments.sql.
+CREATE TABLE IF NOT EXISTS knowpost_comment_task (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    trigger_id BIGINT UNSIGNED NOT NULL,
+    post_id BIGINT UNSIGNED NOT NULL,
+    root_id BIGINT UNSIGNED NOT NULL,
+    requester_id BIGINT UNSIGNED NOT NULL,
+    state VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    attempts INT NOT NULL DEFAULT 0,
+    generation BIGINT NOT NULL DEFAULT 0,
+    ready_at_ms BIGINT NOT NULL,
+    lease_until_ms BIGINT NULL,
+    created_at_ms BIGINT NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_comment_task_trigger (trigger_id),
+    KEY ix_comment_task_ready (state, ready_at_ms, id),
+    KEY ix_comment_task_lease (state, lease_until_ms, id),
+    KEY ix_comment_task_requester_time (requester_id, created_at_ms),
+    KEY ix_comment_task_root_time (post_id, root_id, created_at_ms),
+    CONSTRAINT fk_comment_task_trigger FOREIGN KEY (trigger_id) REFERENCES knowpost_comment(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS knowpost_comment_task_source (
+    task_id BIGINT UNSIGNED NOT NULL,
+    post_id BIGINT UNSIGNED NOT NULL,
+    source_revision BIGINT NOT NULL,
+    creator_id BIGINT UNSIGNED NOT NULL,
+    title VARCHAR(256) NULL,
+    content_url TEXT NULL,
+    content_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    content_etag VARCHAR(128) NULL,
+    PRIMARY KEY (task_id, post_id),
+    KEY ix_comment_task_source_post (post_id),
+    CONSTRAINT fk_comment_task_source_task FOREIGN KEY (task_id) REFERENCES knowpost_comment_task(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Per-article opt-out and review queue for public assistant replies.
+CREATE TABLE IF NOT EXISTS knowpost_assistant_disabled (
+    post_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    CONSTRAINT fk_disabled_post FOREIGN KEY (post_id) REFERENCES know_posts(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS knowpost_assistant_report (
+    comment_id BIGINT UNSIGNED NOT NULL,
+    reporter_id BIGINT UNSIGNED NOT NULL,
+    created_at_ms BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (comment_id, reporter_id),
+    KEY ix_report_time (created_at_ms),
+    CONSTRAINT fk_report_comment FOREIGN KEY (comment_id) REFERENCES knowpost_comment(id),
+    CONSTRAINT fk_report_user FOREIGN KEY (reporter_id) REFERENCES users(id)
+) ENGINE=InnoDB;

@@ -1,4 +1,5 @@
 import { apiFetch } from "./apiClient.ts";
+import type { SearchSource } from "./searchAnswerEvents";
 
 export type PostComment = {
   id: string;
@@ -14,19 +15,26 @@ export type PostComment = {
   deleted: boolean;
   createdAt: string;
   replyCount: number;
+  assistant?: boolean;
+  assistantStatus?: "pending" | "running" | "succeeded" | "failed" | "cancelled" | null;
+  assistantReplyId?: string | null;
+  citations?: SearchSource[] | null;
 };
 
-export type CommentPage = { items: PostComment[]; total: number; nextCursor?: string | null };
-export type CommentPath = { root: PostComment; parent?: PostComment | null; target: PostComment };
-export type CommentDraft = { body: string; parentId?: string; requestId: string };
+export type CommentPage = { items: PostComment[]; total: number; nextCursor?: string | null; assistantEnabled?: boolean };
+export type CommentPath = {
+  root: PostComment; parent?: PostComment | null; target: PostComment;
+  total?: number; assistantReply?: PostComment | null;
+};
+export type CommentDraft = { body: string; parentId?: string; requestId: string; askAssistant?: true };
 
 // A retry after a lost response must send the same key and exactly the same content.
-export function commentDraft(body: string, parentId?: string, last?: CommentDraft): CommentDraft {
+export function commentDraft(body: string, parentId?: string, last?: CommentDraft, askAssistant = false): CommentDraft {
   const text = body.trim();
-  if (last && last.body === text && last.parentId === parentId) return last;
+  if (last && last.body === text && last.parentId === parentId && !!last.askAssistant === askAssistant) return last;
   const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
     byte => byte.toString(16).padStart(2, "0")).join("");
-  return { body: text, parentId, requestId };
+  return { body: text, parentId, requestId, ...(askAssistant && { askAssistant: true as const }) };
 }
 
 export function commentsFor(postId: string, token?: string) {
@@ -44,6 +52,15 @@ export function commentsFor(postId: string, token?: string) {
     },
     publish(body: CommentDraft, signal: AbortSignal) {
       return apiFetch<PostComment>(path, { method: "POST", accessToken, body, signal });
+    },
+    retry(id: string, signal: AbortSignal) {
+      return apiFetch<PostComment>(path + "/" + encodeURIComponent(id) + "/retry", { method: "POST", accessToken, signal });
+    },
+    report(id: string, signal: AbortSignal) {
+      return apiFetch<void>(path + "/" + encodeURIComponent(id) + "/report", { method: "POST", accessToken, signal });
+    },
+    setEnabled(enabled: boolean, signal: AbortSignal) {
+      return apiFetch<void>(path + "/assistant?enabled=" + enabled, { method: "POST", accessToken, signal });
     },
     remove(id: string, signal: AbortSignal) {
       return apiFetch<void>(path + "/" + encodeURIComponent(id), { method: "DELETE", accessToken, signal });
