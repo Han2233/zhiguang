@@ -6,6 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { answerError, readArticleAnswer } from "../src/services/articleAnswer.ts";
 import { markSourceLines, sourceBlockIndices } from "../src/pages/articleSource.ts";
+import { numberCitations, quotePreview } from "../src/pages/chatCitations.ts";
 
 const article = "第一段。\r\n\r\n重复的句子。\r\n下行。";
 const progress = { type: "progress", text: "正在读原文。" };
@@ -107,4 +108,21 @@ test("ReactMarkdown positions identify a repeated sentence, tight nested list, f
   assert.deepEqual(targets(14), [["table", 13, 15]]);
   assert.deepEqual(targets(19), [["p", 19, 19]]);
   assert.deepEqual(targets(7, 10), [["p", 7, 7], ["pre", 9, 11]]);
+});
+
+test("article references reuse exact passages without merging identical quotes on different lines", () => {
+  const repeated = { ...claim, line: 1, endLine: 2 };
+  const { references, passages } = numberCitations({
+    claims: [claim, repeated, { ...claim }].map(c => ({ text: c.text, citations: [c] }))
+  });
+  assert.deepEqual(passages.map(p => p.numbers), [[1], [2], [1]]);
+  assert.deepEqual(references, [claim, repeated]);
+});
+
+test("quote previews match the rendered words and preserve literal code and ambiguous markup", () => {
+  const quote = "**第一版**故意不用数据库。";
+  assert.equal(quotePreview(quote, "第一版故意不用数据库。用一个集合。"), "第一版故意不用数据库。");
+  assert.equal(quotePreview("借出 `B07`", "借出 B07"), "借出 B07");
+  assert.equal(quotePreview(quote, "代码示例 " + quote), quote);
+  assert.equal(quotePreview(quote, "文章未包含此句。"), quote);
 });

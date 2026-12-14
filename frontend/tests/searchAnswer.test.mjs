@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readSearchAnswer, SearchAnswerError } from "../src/services/searchAnswerEvents.ts";
-import { numberCitations } from "../src/pages/searchAssistantSession.ts";
+import { numberCitations } from "../src/pages/chatCitations.ts";
 
 const source = {
   postId: "390160067753807872", title: "两扇食堂窗口", author: "作者", version: "v1",
