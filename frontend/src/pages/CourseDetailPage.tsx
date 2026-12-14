@@ -13,6 +13,7 @@ import LikeFavBar from "@/components/common/LikeFavBar";
 import FollowButton from "@/components/common/FollowButton";
 
 import ArticleCompanion from "./ArticleCompanion";
+import ArticleDiscussion from "./ArticleDiscussion";
 import { LightMark } from "./AssistantChat";
 import { markSourceLines, sourceTargets } from "./articleSource";
 import { assistantOwner, readOpenCitation } from "./searchAssistantSession";
@@ -37,6 +38,7 @@ const CourseDetail = ({ id }: { id?: string }) => {
   const dialog = useRef<HTMLDialogElement>(null);
   const [contentError, setContentError] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
+  const [commentCount, setCommentCount] = useState<number>();
   const sourceRef = useRef<HTMLDivElement>(null);
   // 从头像 URL 推断作者 ID（示例：.../avatars/3-xxxx.jpg → 3）
   const parseAvatarUserId = (url?: string): string | undefined => {
@@ -140,6 +142,11 @@ const CourseDetail = ({ id }: { id?: string }) => {
   const authorId = detail.authorId ?? parseAvatarUserId(detail.authorAvatar);
   const step = (offset: number) => setPreviewIndex(i => (i + offset + images.length) % images.length);
   const canAsk = detail.visible === "public" && !!contentText.trim();
+  const jumpTo = (sectionId: string) => {
+    const section = document.getElementById(sectionId);
+    section?.focus({ preventScroll: true });
+    section?.scrollIntoView({ block: "start" });
+  };
   const markdown = (text: string) => (
     <div className={styles.markdown} ref={sourceRef}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[markSourceLines]} components={{
@@ -159,18 +166,26 @@ const CourseDetail = ({ id }: { id?: string }) => {
             <strong>{detail.authorNickname}</strong>
             {authorId && String(user?.id) !== String(authorId) ? <FollowButton targetUserId={authorId} /> : null}
             {detail.publishTime && <time dateTime={detail.publishTime}>{new Date(detail.publishTime).toLocaleDateString("zh-CN")}</time>}
-            <LikeFavBar entityId={detail.id}
-              initialCounts={{ like: detail.likeCount ?? 0, fav: detail.favoriteCount ?? 0 }}
-              initialState={{ liked: detail.liked, faved: detail.faved }}
-            />
+            <div className={styles.engagement} data-public={detail.visible === "public" || undefined}>
+              {canAsk && <button type="button" className={styles.mobileCompanion} aria-controls="article-companion"
+                onClick={() => jumpTo("article-companion")}>
+                <LightMark />问这篇文章<ChevronIcon width={13} height={13} aria-hidden />
+              </button>}
+              <LikeFavBar entityId={detail.id}
+                initialCounts={{ like: detail.likeCount ?? 0, fav: detail.favoriteCount ?? 0 }}
+                initialState={{ liked: detail.liked, faved: detail.faved }}
+              />
+              {detail.visible === "public" && <button type="button" className={styles.jump} title="查看评论"
+                aria-label="查看评论" aria-controls="comments" onClick={() => jumpTo("comments")}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" aria-hidden>
+                  <path d="M20.5 11.4a8.2 8.2 0 0 1-8.5 8 9.4 9.4 0 0 1-3.4-.6L4 20l1.1-4.1a7.8 7.8 0 0 1-1.6-4.5 8.5 8.5 0 0 1 17 0Z" />
+                  <path d="M8.5 11.5h.1m3.3 0h.1m3.3 0h.1" />
+                </svg>
+                {commentCount}
+              </button>}
+            </div>
           </div>
-          {canAsk && <button type="button" className={styles.mobileCompanion} aria-controls="article-companion" onClick={() => {
-            const panel = document.getElementById("article-companion");
-            panel?.focus({ preventScroll: true });
-            panel?.scrollIntoView({ block: "start" });
-          }}>
-            <LightMark />问这篇文章<ChevronIcon width={13} height={13} aria-hidden />
-          </button>}
           {images.length > 0 && <div className={styles.gallery}>
             {images.map((src, index) => (
               <button key={index} onClick={() => { setPreviewIndex(index); dialog.current?.showModal(); }}
@@ -189,6 +204,8 @@ const CourseDetail = ({ id }: { id?: string }) => {
         {canAsk && <ArticleCompanion key={JSON.stringify([id, body.version, owner])} accessToken={tokens?.accessToken} id={id ?? detail.id}
           articleTitle={detail.title} savedId={attempt === 0 ? location.state?.savedChatId : undefined} source={contentText} article={sourceRef} initialQuestion={retryQuestion}
           reload={question => { setRetryQuestion(question); setAttempt(value => value + 1); }} />}
+        {detail.visible === "public" && <ArticleDiscussion key={owner ?? "guest"} postId={detail.id}
+          reading={reading} onTotal={setCommentCount} />}
       </div>
       {location.state?.savedChatId && !reading && !canAsk && !contentError &&
         <p role="alert" className={styles.citationError}>当前文章无法伴读，这条对话暂时无法打开。</p>}
