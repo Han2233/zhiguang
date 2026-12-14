@@ -154,6 +154,7 @@ const SearchView = ({ term, signedIn, accessToken, owner, draftTicket, onSubmit 
           accessToken={accessToken}
           owner={owner}
           selected={selected}
+          onRestoreSelected={setSelected}
           onRemove={id => setSelected(previous => previous.filter(post => post.id !== id))}
           searchInput={q}
           initialQuestion={initial.question}

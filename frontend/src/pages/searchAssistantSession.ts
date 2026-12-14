@@ -1,3 +1,4 @@
+import type { Bookmark } from "./savedChats";
 import type { AuthenticatedUser } from "@/types/auth";
 import type { SearchClaim, SearchSource } from "@/services/searchAnswerEvents";
 
@@ -15,6 +16,7 @@ type SearchDraft = { question: string; selected: SelectedPost[] };
 type LoginDraft = SearchDraft & { ticket: string; expires: number };
 type OpenCitation = SearchDraft & {
   owner: string;
+  bookmark: Bookmark | null;
   entryKey: string;
   searchInput: string;
   contextId: string;
@@ -27,7 +29,7 @@ type OpenCitation = SearchDraft & {
   expires: number;
 };
 
-// Keep replies and questions out of URLs, browser history state, and persistent storage.
+// Navigation uses in-memory tickets only. Writing to the saved list requires an explicit user action.
 let loginDraft: LoginDraft | null = null;
 let openCitation: OpenCitation | null = null;
 

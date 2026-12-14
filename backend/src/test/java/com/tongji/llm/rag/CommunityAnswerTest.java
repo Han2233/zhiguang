@@ -117,6 +117,64 @@ class CommunityAnswerTest {
     }
 
     @Test
+    void savedScopeCreatesAnOwnerBoundContextWithoutAnyPreviousServerSession() throws Exception {
+        var request = setup(Flux.just(SECOND));
+        var versions = rows.stream().map(row ->
+                new CommunityAssistant.SavedSource(row.id(), row.version(), SHA)).toList();
+        var questions = List.of("最初的问题", "较早的问题", "上一问", "最后一问");
+        String id = service.restore(37, versions, questions).block(Duration.ofSeconds(4));
+        assertNotNull(id);
+        verifyNoInteractions(chat);
+        assertFalse(service.valid(3, id));
+        assertEquals("CONTEXT_EXPIRED", ((Failure) run(3, "跟进", null, id).getLast()).code());
+        assertTrue(service.valid(37, id));
+        assertInstanceOf(Done.class, run(37, "跟进", null, id).getLast());
+        var prompt = ArgumentCaptor.forClass(String.class);
+        verify(request).user(prompt.capture());
+        assertEquals(json.valueToTree(List.of("最初的问题", "上一问", "最后一问")),
+                json.readTree(prompt.getValue()).get("previousQuestions"));
+        verify(library, never()).discover(anyString());
+    }
+
+    @Test
+    void savedScopeCannotSurviveAWrongVersionWrongHashOrWithdrawalOfAnUncitedArticle() {
+        setup(Flux.just(SECOND));
+        var savedA = new CommunityAssistant.SavedSource(A, a.row().version(), SHA);
+        var savedB = new CommunityAssistant.SavedSource(B, b.row().version(), SHA);
+        var wrongVersion = new CommunityAssistant.SavedSource(B, "e".repeat(64), SHA);
+        var wrongHash = new CommunityAssistant.SavedSource(B, b.row().version(), "e".repeat(64));
+        var questions = List.of("原因");
+        assertNull(service.restore(1, List.of(savedA, wrongVersion), questions).block(Duration.ofSeconds(4)));
+        verify(library, never()).read(rows);
+        assertNull(service.restore(1, List.of(savedA, wrongHash), questions).block(Duration.ofSeconds(4)));
+        verify(library).read(rows);
+        doThrow(new CommunityLibrary.SourceChanged()).when(library).verify(rows);
+        assertNull(service.restore(1, List.of(savedA, savedB), questions).block(Duration.ofSeconds(4)));
+        when(library.current(ids)).thenThrow(new CommunityLibrary.SourceChanged());
+        assertNull(service.restore(1, List.of(savedA, savedB), questions).block(Duration.ofSeconds(4)));
+        verify(library, times(2)).read(rows);
+        verifyNoInteractions(chat);
+    }
+
+    @Test
+    void aPendingRestoreSharesTheAssistantLimitAndCancellationReleasesItsSlot() {
+        setup(Flux.just(SECOND));
+        when(library.read(rows)).thenReturn(Mono.never());
+        var saved = rows.stream().map(row ->
+                new CommunityAssistant.SavedSource(row.id(), row.version(), SHA)).toList();
+        var pending = service.restore(1, saved, List.of("问题")).subscribe();
+        try {
+            assertThrows(CommunityAssistant.Busy.class,
+                    () -> service.restore(1, saved, List.of("问题")).block(Duration.ofSeconds(4)));
+            assertEquals("BUSY", ((Failure) run(1, "问题", ids, null).getLast()).code());
+        } finally {
+            pending.dispose();
+        }
+        when(library.read(rows)).thenReturn(Mono.just(List.of(a, b)));
+        assertNotNull(service.restore(1, saved, List.of("问题")).block(Duration.ofSeconds(4)));
+    }
+
+    @Test
     void evenAnUncitedDocumentCanRevokeAllClaimsBeforeDone() {
         setup(Flux.just(SECOND));
         doNothing().doNothing().doNothing().doThrow(new CommunityLibrary.SourceChanged()).when(library).verify(rows);

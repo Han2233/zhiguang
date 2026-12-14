@@ -37,7 +37,9 @@ class CommunityAssistant {
 
     // Keep the initial conditions and two recent questions, never client-supplied prior answers.
     private record Context(long owner, List<CommunitySource> dependencies, List<String> questions) {}
+    record SavedSource(long postId, String version, String contentSha256) {}
     private static final class Expired extends RuntimeException {}
+    static final class Busy extends RuntimeException {}
 
     boolean valid(long userId, String contextId) {
         try {
@@ -46,6 +48,58 @@ class CommunityAssistant {
         } catch (Expired | SourceChanged unavailable) {
             return false;
         }
+    }
+
+    Mono<String> restore(long owner, List<SavedSource> sources, List<String> questions) {
+        return Mono.defer(() -> {
+            if (!enabled) return Mono.empty();
+            // Release the shared assistant slot before publishing a new context for immediate follow-up.
+            return Mono.using(() -> {
+                if (!reserve(owner)) throw new Busy();
+                return owner;
+            }, account -> restoreSources(account, sources, questions), this::release);
+        });
+    }
+
+    private Mono<String> restoreSources(long owner, List<SavedSource> sources, List<String> questions) {
+        var ids = sources.stream().map(SavedSource::postId).toList();
+        return Mono.fromCallable(() -> {
+                    var rows = library.current(ids);
+                    for (int i = 0; i < rows.size(); i++) {
+                        if (!rows.get(i).version().equalsIgnoreCase(sources.get(i).version())) throw new SourceChanged();
+                    }
+                    return rows;
+                }).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(rows -> library.read(rows).flatMap(articles -> Mono.fromCallable(() -> {
+                    for (int i = 0; i < articles.size(); i++) {
+                        if (!articles.get(i).pageSha().equalsIgnoreCase(sources.get(i).contentSha256())) {
+                            throw new SourceChanged();
+                        }
+                    }
+                    library.verify(rows);
+                    List<String> history = questions.size() <= 3 ? questions : List.of(
+                            questions.getFirst(), questions.get(questions.size() - 2), questions.getLast());
+                    return remember(owner, rows, history);
+                }).subscribeOn(Schedulers.boundedElastic())))
+                .onErrorResume(SourceChanged.class, failure -> Mono.empty());
+    }
+
+    private boolean reserve(long owner) {
+        if (!asking.add(owner)) return false;
+        if (slots.tryAcquire()) return true;
+        asking.remove(owner);
+        return false;
+    }
+
+    private void release(long owner) {
+        slots.release();
+        asking.remove(owner);
+    }
+
+    private String remember(long owner, List<CommunitySource> rows, List<String> questions) {
+        String id = UUID.randomUUID().toString();
+        contexts.put(id, new Context(owner, List.copyOf(rows), List.copyOf(questions)));
+        return id;
     }
 
     private Context resume(long userId, String contextId) {
@@ -68,11 +122,7 @@ class CommunityAssistant {
         return Flux.defer(() -> {
             if (!enabled) return Flux.just(new Failure("error", "UNAVAILABLE", "问知光暂时关闭。"));
             var busy = new Failure("error", "BUSY", "请稍后再问。");
-            if (!asking.add(owner)) return Flux.just(busy);
-            if (!slots.tryAcquire()) {
-                asking.remove(owner);
-                return Flux.just(busy);
-            }
+            if (!reserve(owner)) return Flux.just(busy);
             String status = contextId != null ? "正在复核上一轮的原文…" :
                     selection == null ? "正在检索站内公开知文…" : "正在核对选中的知文…";
             return Flux.<CommunityAnswer>just(new Notice("progress", status))
@@ -89,10 +139,7 @@ class CommunityAssistant {
                         log.warn("Community answer unavailable ({})", failure.getClass().getSimpleName());
                         return Flux.just(new Failure("error", "UNAVAILABLE", "暂时无法核对原文，请稍后重试。"));
                     })
-                    .doFinally(signal -> {
-                        slots.release();
-                        asking.remove(owner);
-                    });
+                    .doFinally(signal -> release(owner));
         });
     }
 
@@ -134,12 +181,10 @@ class CommunityAssistant {
                 }).subscribeOn(Schedulers.boundedElastic()), 1))
                 .concatWith(Mono.fromCallable(() -> {
                     library.verify(rows);
-                    String id = UUID.randomUUID().toString();
                     var questions = new ArrayList<>(history);
                     if (questions.size() == 3) questions.remove(1);
                     questions.add(question);
-                    contexts.put(id, new Context(owner, List.copyOf(rows), List.copyOf(questions)));
-                    return new Done("done", id);
+                    return new Done("done", remember(owner, rows, questions));
                 }).subscribeOn(Schedulers.boundedElastic()));
     }
 }

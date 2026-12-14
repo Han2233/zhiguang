@@ -1,3 +1,4 @@
+.tools { display: flex; align-items: center; gap: 3px; }
 .notice { margin: 0 4px 12px; color: #755448; font-size: 14px; }
 .selection, .selection button { display: flex; align-items: center; }
 .selection { list-style: none; gap: 6px; flex-wrap: wrap; margin: 3px 0 5px -5px; padding: 0; }

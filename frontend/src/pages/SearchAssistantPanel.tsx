@@ -2,12 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import { CreateIcon } from "@/components/icons/Icon";
-import { askSearchAssistant, checkSearchAnswer } from "@/services/searchAssistant";
+import { askSearchAssistant, checkSearchAnswer, restoreSearchAnswer } from "@/services/searchAssistant";
 import { SearchAnswerError, type SearchSource, type SearchAnswerEvent } from "@/services/searchAnswerEvents";
 import {
   discardOpenCitation, newLoginDraft, readOpenCitation, saveOpenCitation,
   type SearchTurn, type SelectedPost
 } from "./searchAssistantSession";
+import { ChatBookmark } from "./ChatBookmark";
+import { recoverSearch, SavedChatError, searchChat, shelfKey, type Bookmark, type SavedChat } from "./savedChats";
 import { displayAnswer } from "./liveAnswer";
 import { numberCitations } from "./chatCitations";
 import { ChatComposer, ChatExchange, ChatHeading, PageIcon } from "./AssistantChat";
@@ -18,12 +20,13 @@ type Props = {
   accessToken?: string;
   owner: string | null;
   selected: SelectedPost[];
+  onRestoreSelected: (posts: SelectedPost[]) => void;
   onRemove: (id: string) => void;
   searchInput: string;
   initialQuestion: string;
 };
 
-export default function SearchAssistantPanel({ accessToken, owner, selected, onRemove, searchInput, initialQuestion }: Props) {
+export default function SearchAssistantPanel({ accessToken, owner, selected, onRestoreSelected, onRemove, searchInput, initialQuestion }: Props) {
   const location = useLocation();
   const { logout, isLoading } = useAuth();
   const navigate = useNavigate();
@@ -32,6 +35,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     return snapshot?.entryKey === location.key ? snapshot : null;
   });
   const [draft, setDraft] = useState(restored?.question ?? initialQuestion);
+  const [bookmark, setBookmark] = useState<Bookmark | null>(null);
   const [turns, setTurns] = useState<SearchTurn[]>([]);
   const [active, setActive] = useState<(SearchTurn & { pendingText?: string }) | null>(null);
   const [checking, setChecking] = useState(!!restored);
@@ -92,7 +96,10 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
       try {
         const valid = await checkSearchAnswer(restored.contextId, accessToken, signal);
         if (signal.aborted) return;
-        if (valid) setTurns(restored.turns);
+        if (valid) {
+          setTurns(restored.turns);
+          setBookmark(restored.bookmark);
+        }
         else setNotice("参考文章已经更新或回答已过期，请重新提问。");
       } catch {
         if (!signal.aborted) setNotice("暂时无法核对原回答，请重新提问。");
@@ -149,6 +156,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   function invalidate(message: string) {
     discardOpenCitation();
     setTurns([]);
+    setBookmark(null);
     setNotice(message);
   }
 
@@ -169,6 +177,26 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     citationRequest.current = null;
     setOpening(false);
     invalidate("");
+  }
+
+  async function restore(data: SavedChat, signal: AbortSignal) {
+    if (!owner || !accessToken) throw new SavedChatError("请登录后再打开。");
+    const saved = recoverSearch(data);
+    if (saved.request.sources.length) {
+      const result = await restoreSearchAnswer(saved.request, accessToken, signal);
+      if (signal.aborted) return;
+      if (!result.valid || !result.contextId) throw new SavedChatError("原文已更新或暂时无法访问，无法恢复对话。");
+      for (const turn of saved.turns) if (turn.sources.length) turn.contextId = result.contextId;
+    }
+    if (signal.aborted) return;
+    discardOpenCitation();
+    priorScope.current = saved.selected.map(post => post.id).join(",");
+    onRestoreSelected(saved.selected);
+    followLatest.current = true;
+    setDraft("");
+    setNotice("");
+    setStatus("");
+    setTurns(saved.turns);
   }
 
   async function login(question: string) {
@@ -230,7 +258,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
         setActive({ ...turn, pendingText });
       });
       if (!signal.aborted) {
-        setTurns(previous => [...previous.slice(-7), turn]);
+        setTurns(previous => [...previous, turn]);
         setStatus("");
       }
     } catch (error) {
@@ -264,7 +292,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
         return;
       }
       const ticket = saveOpenCitation({
-        owner, entryKey: location.key,
+        owner, bookmark, entryKey: location.key,
         searchInput, question: draft, selected, turns, contextId, source, scrollY: window.scrollY,
         chatScroll: thread.current?.scrollTop ?? 0,
         expandedTurns: Array.from(thread.current?.querySelectorAll("details") ?? [])
@@ -288,11 +316,15 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   return (
     <section id="search-assistant" ref={panel} className={chat.chat} aria-labelledby="search-assistant-title">
       <ChatHeading id="search-assistant-title" title="问知光">
-        {shown.length > 0 && <button type="button" onClick={() => {
-          newQuestion();
-          setDraft("");
-          inputRef.current?.focus();
-        }}><CreateIcon width={17} height={17} aria-hidden />新对话</button>}
+        <div className={styles.tools}>
+          {owner && <ChatBookmark shelf={shelfKey(owner)} bookmark={bookmark} setBookmark={setBookmark}
+            count={turns.length} disabled={busy} snapshot={() => searchChat(turns, selected)} restore={restore} />}
+          {shown.length > 0 && <button type="button" aria-label="新对话" title="新对话" onClick={() => {
+            newQuestion();
+            setDraft("");
+            inputRef.current?.focus();
+          }}><CreateIcon width={18} height={18} aria-hidden /></button>}
+        </div>
       </ChatHeading>
 
       <div className={[chat.thread, selected.length ? styles.withSelection : ""].join(" ")} role="log" aria-label="对话" ref={thread}

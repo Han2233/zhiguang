@@ -54,7 +54,7 @@ function string(value: unknown): string {
   return value;
 }
 
-function source(value: unknown): SearchSource {
+export function searchSource(value: unknown): SearchSource {
   const row = record(value);
   const postId = string(row.postId);
   const version = string(row.version);
@@ -77,6 +77,14 @@ function sameDocument(a: SearchSource, b: SearchSource): boolean {
     a.title === b.title && a.author === b.author;
 }
 
+export function searchClaim(value: unknown, sources: SearchSource[]): SearchClaim {
+  const row = record(value);
+  if (!Array.isArray(row.citations) || !row.citations.length || row.citations.length > 3) return invalidAnswer();
+  const citations = row.citations.map(searchSource);
+  if (!citations.every(citation => sources.some(item => sameDocument(citation, item)))) return invalidAnswer();
+  return { text: string(row.text), citations };
+}
+
 export async function readSearchAnswer(
   stream: ReadableStream<Uint8Array>, onEvent: (event: SearchAnswerEvent) => void
 ): Promise<void> {
@@ -95,7 +103,7 @@ export async function readSearchAnswer(
           break;
         case "sources":
           if (sources || insufficient || !Array.isArray(event.sources) || event.sources.length > 30) return invalidAnswer();
-          sources = event.sources.map(source);
+          sources = event.sources.map(searchSource);
           onEvent({ type: "sources", sources });
           break;
         case "delta":
@@ -110,13 +118,11 @@ export async function readSearchAnswer(
           onEvent({ type: "discard" });
           break;
         case "claim": {
-          if (!sources || insufficient || claims >= 3 || !Array.isArray(event.citations) ||
-              !event.citations.length || event.citations.length > 3) return invalidAnswer();
-          const citations = event.citations.map(source);
-          if (!citations.every(citation => sources?.some(item => sameDocument(citation, item)))) return invalidAnswer();
+          if (!sources || insufficient || claims >= 3) return invalidAnswer();
+          const claim = searchClaim(event, sources);
           claims++;
           draftLength = 0;
-          onEvent({ type: "claim", text: string(event.text), citations });
+          onEvent({ type: "claim", ...claim });
           break;
         }
         case "insufficient":

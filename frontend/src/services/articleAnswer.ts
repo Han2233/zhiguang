@@ -29,6 +29,17 @@ function invalidAnswer(): never {
   throw new ArticleAnswerError("这次回答未能完整核对，请重试。");
 }
 
+export function articleClaim(value: unknown, sourceLines: string[]): ArticleClaim {
+  if (!value || typeof value !== "object") return invalidAnswer();
+  const { text, quote, line, endLine } = value as Record<string, unknown>;
+  if (typeof text !== "string" || !text.trim() || typeof quote !== "string" || !quote.trim() ||
+      typeof line !== "number" || !Number.isSafeInteger(line) || typeof endLine !== "number" ||
+      !Number.isSafeInteger(endLine) || line < 1 || endLine < line || endLine > sourceLines.length) return invalidAnswer();
+  const normalized = quote.replace(/\r\n?/g, "\n");
+  if (!sourceLines.slice(line - 1, endLine).join("\n").includes(normalized)) return invalidAnswer();
+  return { type: "claim", text, quote, line, endLine };
+}
+
 export async function readArticleAnswer(
   stream: ReadableStream<Uint8Array>, source: string, onEvent: (event: ArticleAnswerEvent) => void
 ): Promise<void> {
@@ -40,7 +51,7 @@ export async function readArticleAnswer(
   try {
     await readSseJson(stream, event => {
       if (!event || typeof event !== "object") return invalidAnswer();
-      const { type, text, quote, line, endLine } = event as Record<string, unknown>;
+      const { type, text } = event as Record<string, unknown>;
       if (type === "error") throw answerError(0, text);
       if (type === "done") {
         onEvent({ type });
@@ -65,13 +76,9 @@ export async function readArticleAnswer(
         insufficient = true;
         onEvent({ type, text });
       } else if (type === "claim" && !insufficient && claims < 3) {
-        if (typeof quote !== "string" || !quote.trim() || typeof line !== "number" || !Number.isSafeInteger(line) ||
-            typeof endLine !== "number" || !Number.isSafeInteger(endLine) || line < 1 || endLine < line || endLine > sourceLines.length) return invalidAnswer();
-        const normalized = quote.replace(/\r\n?/g, "\n");
-        if (!sourceLines.slice(line - 1, endLine).join("\n").includes(normalized)) return invalidAnswer();
         claims++;
         draftLength = 0;
-        onEvent({ type, text, quote, line, endLine });
+        onEvent(articleClaim(event, sourceLines));
       } else {
         return invalidAnswer();
       }

@@ -21,7 +21,8 @@ const CourseDetail = ({ id }: { id?: string }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const { tokens, user } = useAuth();
-  const snapshot = readOpenCitation(assistantOwner(user, tokens?.accessToken));
+  const owner = assistantOwner(user, tokens?.accessToken);
+  const snapshot = readOpenCitation(owner);
   const citation = snapshot && snapshot.source.postId === id && snapshot.citationTicket === location.state?.assistantCitation
     ? snapshot : null;
   const [detail, setDetail] = useState<KnowpostDetailResponse | null>(null);
@@ -182,7 +183,7 @@ const CourseDetail = ({ id }: { id?: string }) => {
             {detail.tags?.map(tag => <Link key={tag} to={"/search?" + new URLSearchParams({q:tag})}>#{tag}</Link>)}
           </div>
         </article>
-        {canAsk && <ArticleCompanion key={body.version} id={id ?? detail.id} source={contentText} article={sourceRef} initialQuestion={retryQuestion}
+        {canAsk && <ArticleCompanion key={JSON.stringify([id, body.version, owner])} owner={owner} id={id ?? detail.id} source={contentText} article={sourceRef} initialQuestion={retryQuestion}
           reload={question => { setRetryQuestion(question); setAttempt(value => value + 1); }} />}
       </div>
       {returnToAssistant}

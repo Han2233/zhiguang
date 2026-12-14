@@ -31,3 +31,12 @@ export async function checkSearchAnswer(contextId: string, accessToken: string, 
   });
   return response?.valid === true;
 }
+
+export function restoreSearchAnswer(
+  request: { sources: { postId: string; version: string; contentSha256: string }[]; questions: string[] },
+  accessToken: string, signal: AbortSignal
+) {
+  return apiFetch<{ valid: boolean; contextId?: string }>("/api/v1/assistant/restore", {
+    method: "POST", accessToken, signal, body: request
+  });
+}

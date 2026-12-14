@@ -3,6 +3,8 @@ import { CreateIcon } from "@/components/icons/Icon";
 import { getBaseUrl } from "@/services/apiClient";
 import { computeSha256 } from "@/services/knowpostService";
 import { answerError, ArticleAnswerError, readArticleAnswer, type ArticleClaim, type ArticleAnswerEvent } from "@/services/articleAnswer";
+import { ChatBookmark } from "./ChatBookmark";
+import { readingChat, recoverReading, shelfKey, type Bookmark, type SavedChat } from "./savedChats";
 import { displayAnswer } from "./liveAnswer";
 import { sourceTargets } from "./articleSource";
 import { numberCitations, quotePreview } from "./chatCitations";
@@ -21,6 +23,7 @@ type Answer = {
   pendingText?: string;
 };
 type Props = {
+  owner: string | null;
   id: string;
   source: string;
   article: RefObject<HTMLDivElement>;
@@ -28,10 +31,12 @@ type Props = {
   reload: (question: string) => void;
 };
 
-export default function ArticleCompanion({ id, source, article, initialQuestion, reload }: Props) {
+export default function ArticleCompanion({ owner, id, source, article, initialQuestion, reload }: Props) {
   const [draft, setDraft] = useState(initialQuestion);
   const [answer, setAnswer] = useState<Answer | null>(null);
-  // History belongs to this mounted article version only. The model receives each question independently.
+  const [bookmark, setBookmark] = useState<Bookmark | null>(null);
+  const sourceHash = useRef("");
+  // Only explicitly bookmarked turns survive navigation. The model receives each question independently.
   const [history, setHistory] = useState<Answer[]>([]);
   const [cited, setCited] = useState<{ turnId: number; index: number } | null>(null);
   const nextTurn = useRef(0);
@@ -96,6 +101,28 @@ export default function ArticleCompanion({ id, source, article, initialQuestion,
     button?.scrollIntoView({ block: "center" });
   }
 
+  function withPreview(claim: ArticleClaim) {
+    const blocks = sourceTargets(article.current, claim.line, claim.endLine);
+    if (!blocks.length) throw new ArticleAnswerError("无法定位这条原文，请刷新后重试。", true);
+    return { ...claim, preview: quotePreview(claim.quote, blocks.map(block => block.textContent).join("\n")) };
+  }
+
+  async function restore(data: SavedChat, signal: AbortSignal) {
+    const hash = await computeSha256(new Blob([source]));
+    if (signal.aborted) return;
+    const saved: Answer[] = recoverReading(data, hash, source).map(turn => ({
+      id: ++nextTurn.current, question: turn.question, phase: "done", claims: turn.claims.map(withPreview),
+      insufficient: !!turn.insufficient, message: turn.insufficient ?? ""
+    }));
+    forgetSource();
+    setCited(null);
+    sourceHash.current = hash;
+    followLatest.current = true;
+    setDraft("");
+    setHistory(saved.slice(0, -1));
+    setAnswer(saved.at(-1)!);
+  }
+
   async function ask(input: string) {
     const question = input.trim();
     if (!question || question.length > 400 || controller.current) return;
@@ -107,11 +134,12 @@ export default function ArticleCompanion({ id, source, article, initialQuestion,
     if (question === draft.trim()) setDraft("");
     const turnId = ++nextTurn.current;
     followLatest.current = true;
-    if (answer?.phase === "done") setHistory(previous => [...previous.slice(-6), answer]);
+    if (answer?.phase === "done") setHistory(previous => [...previous, answer]);
     setAnswer({ id: turnId, question, phase: "loading", claims: [], message: "正在读取原文…" });
     try {
       const contentSha256 = await computeSha256(new Blob([source]));
       if (signal.aborted) return;
+      sourceHash.current = contentSha256;
       const response = await fetch(getBaseUrl() + "/api/v1/knowposts/" + encodeURIComponent(id) + "/qa/answer?streamText=true", {
         method: "POST", credentials: "omit", signal,
         headers: { "Accept": "text/event-stream", "Content-Type": "application/json" },
@@ -128,10 +156,7 @@ export default function ArticleCompanion({ id, source, article, initialQuestion,
       await displayAnswer<ArticleAnswerEvent>(signal, emit => readArticleAnswer(stream, source, emit), event => {
         if (signal.aborted) return;
         if (event.type === "claim") {
-          const blocks = sourceTargets(article.current, event.line, event.endLine);
-          if (!blocks.length) throw new ArticleAnswerError("无法定位这条原文，请刷新后重试。", true);
-          const visibleText = blocks.map(block => block.textContent).join("\n");
-          const claim = { ...event, preview: quotePreview(event.quote, visibleText) };
+          const claim = withPreview(event);
           setAnswer(previous => previous?.id === turnId
             ? { ...previous, claims: [...previous.claims, claim], pendingText: undefined, message: "" } : previous);
           return;
@@ -153,7 +178,7 @@ export default function ArticleCompanion({ id, source, article, initialQuestion,
       forgetSource();
       setCited(null);
       const reason = error instanceof ArticleAnswerError ? error : new ArticleAnswerError("连接暂时不可用，请重试。");
-      if (reason.refresh) setHistory([]);
+      if (reason.refresh) { setHistory([]); setBookmark(null); }
       setAnswer({ id: turnId, question, phase: "error", claims: [], message: reason.message, refresh: reason.refresh });
     } finally {
       if (controller.current === run) controller.current = null;
@@ -174,6 +199,7 @@ export default function ArticleCompanion({ id, source, article, initialQuestion,
     forgetSource();
     setCited(null);
     setHistory([]);
+    setBookmark(null);
     setAnswer(null);
     setDraft("");
     inputRef.current?.focus();
@@ -190,6 +216,9 @@ export default function ArticleCompanion({ id, source, article, initialQuestion,
             onClick={() => void ask(excerptsOnly ? "选段中的要点是什么？" : "这篇文章的要点是什么？")}>
             {excerptsOnly ? "读选段" : "读这篇"}
           </button>
+          <ChatBookmark shelf={shelfKey(owner, id)} bookmark={bookmark} setBookmark={setBookmark}
+            count={history.length + (answer?.phase === "done" ? 1 : 0)} disabled={loading}
+            snapshot={() => readingChat(sourceHash.current, turns)} restore={restore} />
           {turns.length > 0 && <button type="button" aria-label="新对话" title="新对话" onClick={newChat}>
             <CreateIcon width={18} height={18} aria-hidden />
           </button>}
