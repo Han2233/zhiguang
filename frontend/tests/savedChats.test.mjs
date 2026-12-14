@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  listChats, readChat, writeChat, readingChat, searchChat, recoverReading, recoverSearch, shelfKey
+  chatPrefix, listChats, readChat, writeChat, readingChat, searchChat, recoverReading, recoverSearch, shelfKey
 } from "../src/pages/savedChats.ts";
 
 class Storage {
@@ -108,4 +108,34 @@ test("a no-result turn remains readable without creating a fake context", () => 
   assert.equal(restored.turns[0].insufficient, empty.insufficient);
   assert.deepEqual(restored.request.sources, []);
   assert.deepEqual(recoverSearch(searchChat([empty, turn], [])).request.questions, [turn.question]);
+});
+
+test("profile combines old and new article bookmarks with search in latest-first order, scoped to one account", () => {
+  const storage = new Storage();
+  const owner = "reader:1";
+  const first = shelfKey(owner, "388302262587494400");
+  const second = shelfKey(owner, "388302262587494401");
+  const search = shelfKey(owner);
+  const add = (key, data, updatedAt) => storage.setItem(key, JSON.stringify({ data, updatedAt }));
+  add(first + "1".repeat(32), article, 10);
+  add(search + "2".repeat(32), searchChat([turn], []), 20);
+  add(second + "3".repeat(32), readingChat("hash", [answer], "文章二"), 30);
+  add(shelfKey("reader:10") + "4".repeat(32), searchChat([turn], []), 40);
+  add(shelf + "5".repeat(32), article, 50);
+  const list = () => listChats(storage, chatPrefix(owner));
+  const entries = list();
+  assert.deepEqual(entries.map(row => [row.title, row.postId, row.articleTitle]), [
+    [answer.question, "388302262587494401", "文章二"],
+    [turn.question, undefined, undefined],
+    [answer.question, "388302262587494400", undefined]
+  ]);
+  assert.doesNotMatch(JSON.stringify(entries), /作者建议|临时凭据|我会先这样思考/);
+  for (const item of entries) {
+    const key = shelfKey(owner, item.postId);
+    assert.equal(readChat(storage, key, item.id).data.turns[0].question, item.title);
+  }
+  storage.removeItem(shelfKey(owner, entries[0].postId) + entries[0].id);
+  assert.equal(list().length, 2);
+  assert.equal(listChats(storage, chatPrefix(null)).length, 1);
+  assert.equal(listChats(storage, chatPrefix("reader:10")).length, 1);
 });

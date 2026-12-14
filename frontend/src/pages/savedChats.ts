@@ -3,23 +3,27 @@ import { searchClaim, searchSource, type SearchSource } from "../services/search
 import type { SearchTurn, SelectedPost } from "./searchAssistantSession";
 
 type ReadingTurn = { question: string; claims: ArticleClaim[]; insufficient?: string };
-type ReadingChat = { kind: "article"; hash: string; turns: ReadingTurn[] };
+type ReadingChat = { kind: "article"; articleTitle?: string; hash: string; turns: ReadingTurn[] };
 type SearchChat = { kind: "search"; selected: SelectedPost[]; turns: Omit<SearchTurn, "id" | "contextId">[] };
 export type SavedChat = ReadingChat | SearchChat;
 export type Bookmark = { id: string; updatedAt: number; count: number };
-export type Entry = Bookmark & { title: string };
+export type Entry = Bookmark & { title: string; postId?: string; articleTitle?: string };
 export class SavedChatError extends Error {}
 
-export function shelfKey(owner: string | null, postId?: string) {
+export function chatPrefix(owner: string | null) {
   const account = owner ? "user:" + encodeURIComponent(owner) : "guest";
-  return "zhiguang:chat:v1:" + account + (postId ? ":article:" + encodeURIComponent(postId) : ":search") + ":";
+  return "zhiguang:chat:v1:" + account + ":";
+}
+
+export function shelfKey(owner: string | null, postId?: string) {
+  return chatPrefix(owner) + (postId ? "article:" + encodeURIComponent(postId) : "search") + ":";
 }
 
 // Store one explicit snapshot per conversation. No auth data, drafts, DOM excerpts or expiring context IDs.
 export function readingChat(hash: string, turns: (Omit<ReadingTurn, "insufficient"> & {
   phase: string; insufficient?: boolean; message: string;
-})[]): ReadingChat {
-  return { kind: "article", hash, turns: turns.filter(turn => turn.phase === "done").map(turn => ({
+})[], articleTitle?: string): ReadingChat {
+  return { kind: "article", hash, articleTitle, turns: turns.filter(turn => turn.phase === "done").map(turn => ({
     question: turn.question,
     claims: turn.claims.map(({ type, text, quote, line, endLine }) => ({ type, text, quote, line, endLine })),
     insufficient: turn.insufficient ? turn.message : undefined
@@ -86,18 +90,22 @@ export function recoverSearch(data: SavedChat) {
   return { turns, selected, request };
 }
 
-export function listChats(storage: Storage, shelf: string): Entry[] {
+// A single scan covers every article and search conversation in this account, including v1 bookmarks.
+export function listChats(storage: Storage, prefix: string): Entry[] {
   const entries: Entry[] = [];
   for (let i = 0; i < storage.length; i++) {
     const key = storage.key(i);
-    if (!key?.startsWith(shelf)) continue;
-    const id = key.substring(shelf.length);
+    if (!key?.startsWith(prefix)) continue;
+    const match = /:(?:article:([1-9]\d{0,18})|search):([^:]+)$/.exec(key);
+    if (!match) continue;
+    const [, postId, id] = match;
     try {
-      const { updatedAt, data } = readChat(storage, shelf, id);
-      entries.push({ id, updatedAt, count: data.turns.length, title: data.turns[0].question });
+      const { updatedAt, data } = readChat(storage, key.slice(0, -id.length), id);
+      const articleTitle = data.kind === "article" && typeof data.articleTitle === "string" ? data.articleTitle : undefined;
+      entries.push({ id, postId, articleTitle, updatedAt, count: data.turns.length, title: data.turns[0].question });
     } catch {
       // A damaged item should remain removable without hiding other conversations.
-      entries.push({ id, updatedAt: 0, count: 0, title: "无法读取的对话" });
+      entries.push({ id, postId, updatedAt: 0, count: 0, title: "无法读取的对话" });
     }
   }
   return entries.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -114,6 +122,15 @@ export function readChat(storage: Storage, shelf: string, id: string): { updated
   } catch {
     return invalid();
   }
+}
+
+// Navigation only carries an opaque ID. Resolve the current account's shelf again on arrival.
+export async function openChat(shelf: string, id: string, signal: AbortSignal,
+  restore: (data: SavedChat, signal: AbortSignal) => Promise<void>): Promise<Bookmark> {
+  if (typeof id !== "string" || !/^[a-f0-9-]{32,36}$/i.test(id)) return invalid();
+  const { data, updatedAt } = readChat(localStorage, shelf, id);
+  await restore(data, signal);
+  return { id, updatedAt, count: data.turns.length };
 }
 
 export function writeChat(storage: Storage, shelf: string, current: Bookmark | null, data: SavedChat): Bookmark {

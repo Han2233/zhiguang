@@ -9,7 +9,7 @@ import {
   type SearchTurn, type SelectedPost
 } from "./searchAssistantSession";
 import { ChatBookmark } from "./ChatBookmark";
-import { recoverSearch, SavedChatError, searchChat, shelfKey, type Bookmark, type SavedChat } from "./savedChats";
+import { openChat, recoverSearch, SavedChatError, searchChat, shelfKey, type Bookmark, type SavedChat } from "./savedChats";
 import { displayAnswer } from "./liveAnswer";
 import { numberCitations } from "./chatCitations";
 import { ChatComposer, ChatExchange, ChatHeading, PageIcon } from "./AssistantChat";
@@ -34,11 +34,13 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     const snapshot = readOpenCitation(owner);
     return snapshot?.entryKey === location.key ? snapshot : null;
   });
+  // A round trip to a citation can contain follow-ups newer than the saved snapshot.
+  const savedId = !restored && owner ? location.state?.savedChatId : undefined;
   const [draft, setDraft] = useState(restored?.question ?? initialQuestion);
   const [bookmark, setBookmark] = useState<Bookmark | null>(null);
   const [turns, setTurns] = useState<SearchTurn[]>([]);
   const [active, setActive] = useState<(SearchTurn & { pendingText?: string }) | null>(null);
-  const [checking, setChecking] = useState(!!restored);
+  const [checking, setChecking] = useState(!!restored || !!savedId);
   const [opening, setOpening] = useState(false);
   const [status, setStatus] = useState("");
   const [notice, setNotice] = useState("");
@@ -88,35 +90,42 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   }, []);
 
   useEffect(() => {
-    if (!restored || !accessToken) return;
+    if ((!restored && !savedId) || !accessToken) return;
     const controller = new AbortController();
     restoreRequest.current = controller;
     const { signal } = controller;
     const verify = async () => {
+      if (signal.aborted) return;
       try {
+        if (!restored) {
+          const mark = await openChat(shelfKey(owner), savedId, signal, restore);
+          if (!signal.aborted) setBookmark(mark);
+          return;
+        }
         const valid = await checkSearchAnswer(restored.contextId, accessToken, signal);
         if (signal.aborted) return;
         if (valid) {
           setTurns(restored.turns);
           setBookmark(restored.bookmark);
-        }
-        else setNotice("参考文章已经更新或回答已过期，请重新提问。");
-      } catch {
-        if (!signal.aborted) setNotice("暂时无法核对原回答，请重新提问。");
+        } else setNotice("参考文章已经更新或回答已过期，请重新提问。");
+      } catch (reason) {
+        if (!signal.aborted) setNotice(reason instanceof SavedChatError ? reason.message : "暂时无法核对原回答，请重试。");
       } finally {
         if (!signal.aborted) {
           discardOpenCitation();
           setChecking(false);
           restoreRequest.current = null;
           window.requestAnimationFrame(() => {
-            if (!signal.aborted) window.scrollTo(0, restored.scrollY);
+            if (signal.aborted) return;
+            if (restored) window.scrollTo(0, restored.scrollY);
+            else panel.current?.scrollIntoView({ block: "start" });
           });
         }
       }
     };
-    void verify();
+    queueMicrotask(verify);
     return () => controller.abort();
-  }, [restored]); // This effect validates the initial snapshot once, using the current account's token.
+  }, [restored, savedId]); // This effect validates the initial snapshot once, using the current account's token.
 
   useEffect(() => {
     if (priorScope.current === scopeKey) return;
@@ -318,7 +327,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
       <ChatHeading id="search-assistant-title" title="问知光">
         <div className={styles.tools}>
           {owner && <ChatBookmark shelf={shelfKey(owner)} bookmark={bookmark} setBookmark={setBookmark}
-            count={turns.length} disabled={busy} snapshot={() => searchChat(turns, selected)} restore={restore} />}
+            count={turns.length} disabled={busy} snapshot={() => searchChat(turns, selected)} />}
           {shown.length > 0 && <button type="button" aria-label="新对话" title="新对话" onClick={() => {
             newQuestion();
             setDraft("");

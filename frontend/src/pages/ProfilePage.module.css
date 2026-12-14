@@ -22,11 +22,35 @@
 .relations > div:first-child { flex-wrap: wrap; row-gap: 7px; }
 .posts { min-width: 0; }
 .postsHeading { display: flex; align-items: center; justify-content: space-between; margin: 0 0 18px; }
-.postsHeading h2 { font-size: 23px; letter-spacing: -.025em; }
+.tabs { display: flex; align-items: center; gap: clamp(14px, 4vw, 32px); }
+.tabs a, .guestChats { font-size: clamp(17px, 3.5vw, 21px); letter-spacing: -.02em; font-weight: 600; }
+.tabs a { position: relative; color: var(--color-text-muted); padding-bottom: 8px; }
+.tabs a[aria-current], .tabs a:hover { color: var(--color-text-strong); }
+.tabs a[aria-current]::after { content: ""; position: absolute; height: 3px; border-radius: 3px; bottom: 0; left: 25%; right: 25%; background: var(--color-primary); }
+.guestChats { margin-bottom: 8px; }
+.chatList { padding: 0; margin: 0; list-style: none; }
+.chatList li { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--color-border); }
+.openChat { flex: 1; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; text-align: left; padding: 18px 0; }
+.chatIcon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 13px; color: var(--color-primary-strong); background: #fff1e9; }
+.chatInfo { min-width: 0; display: grid; gap: 4px; }
+.chatInfo strong { color: var(--color-text-strong); font-weight: 600; font-size: 17px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.chatInfo span, .openChat time { color: var(--color-text-muted); font-size: 13px; }
+.chatInfo span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.openChat:enabled:hover strong { color: var(--color-primary-strong); }
+.remove, .confirm button { display: inline-flex; color: var(--color-text-muted); padding: 10px; border-radius: 10px; }
+.remove:hover, .confirm button:first-child { color: var(--color-danger); background: #fff2ea; }
+.confirm { display: flex; align-items: center; font-size: 13px; }
 .write { color: var(--color-primary-strong); }
 .status, .empty, .error { padding: 16px 0; color: var(--color-text-muted); font-size: 14px; }
 .error { color: var(--color-danger); }
 @media (max-width: 700px) {
+  .openChat { grid-template-columns: auto minmax(0, 1fr); gap: 2px 11px; padding: 15px 0; }
+  .openChat time { grid-column: 2; }
+  .chatIcon { align-self: start; margin-top: 3px; width: 34px; height: 34px; }
+  .chatInfo strong { font-size: 16px; }
+  .confirm { flex-direction: column; }
+  .confirm button { padding: 6px 8px; }
+  .write { gap: 3px; font-size: 13px; }
   .guest { grid-template-columns: 1fr; }
   .invitation { padding: 30px 22px; }
   .guestCover { height: 180px; min-height: 0; }

@@ -1,6 +1,8 @@
+import ProfileChats from "./ProfileChats";
+import { assistantOwner } from "./searchAssistantSession";
 import { appendPosts } from "./discovery";
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import AppLayout from "@/components/layout/AppLayout";
 import MainHeader from "@/components/layout/MainHeader";
 import FeedCard from "@/components/cards/FeedCard";
@@ -51,11 +53,7 @@ function PublishedPosts({ token }: { token: string }) {
   }, [request, token]);
 
   return (
-    <section className={styles.posts} aria-labelledby="my-posts-heading">
-      <div className={styles.postsHeading}>
-        <h2 id="my-posts-heading">我的知文</h2>
-        <Link to="/create" className={styles.write}>写知文 <ArrowRightIcon width={16} height={16} aria-hidden="true" /></Link>
-      </div>
+    <section className={styles.posts} aria-label="我的知文">
       {items.length > 0 && (
         <div className={feedStyles.masonry}>
           {items.map(item => (
@@ -81,9 +79,13 @@ function PublishedPosts({ token }: { token: string }) {
 
 export default function ProfilePage() {
   const { user, tokens } = useAuth();
+  const [params] = useSearchParams();
+  const chats = params.get("tab") === "chats";
+  const owner = assistantOwner(user, tokens?.accessToken);
   if (!tokens?.accessToken) {
     return (
       <AppLayout header={<MainHeader headline="个人主页" />}>
+        <ProfileChats key="guest" owner={null} requested={chats} />
         <section className={styles.guest} aria-labelledby="profile-sign-in">
           <div className={styles.invitation}>
             <h2 id="profile-sign-in">登录后查看你的主页</h2>
@@ -120,7 +122,17 @@ export default function ProfilePage() {
         <Link className={`ghost-button ${styles.edit}`} to="/profile/edit">编辑资料</Link>
         <div className={styles.relations}><RelationCounters userId={user.id} /></div>
       </section>
-      <PublishedPosts key={user.id} token={tokens.accessToken} />
+      <div className={styles.posts}>
+        <div className={styles.postsHeading}>
+          <nav aria-label="个人内容" className={styles.tabs}>
+            <Link to="/profile" aria-current={chats ? undefined : "page"}>我的知文</Link>
+            <Link to="/profile?tab=chats" aria-current={chats ? "page" : undefined}>我的对话</Link>
+          </nav>
+          {!chats && <Link to="/create" className={styles.write}>写知文 <ArrowRightIcon width={16} height={16} aria-hidden /></Link>}
+        </div>
+        {chats ? <ProfileChats key={owner} owner={owner} requested /> :
+          <PublishedPosts key={user.id} token={tokens.accessToken} />}
+      </div>
     </AppLayout>
   );
 }

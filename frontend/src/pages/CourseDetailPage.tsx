@@ -183,9 +183,12 @@ const CourseDetail = ({ id }: { id?: string }) => {
             {detail.tags?.map(tag => <Link key={tag} to={"/search?" + new URLSearchParams({q:tag})}>#{tag}</Link>)}
           </div>
         </article>
-        {canAsk && <ArticleCompanion key={JSON.stringify([id, body.version, owner])} owner={owner} id={id ?? detail.id} source={contentText} article={sourceRef} initialQuestion={retryQuestion}
+        {canAsk && <ArticleCompanion key={JSON.stringify([id, body.version, owner])} owner={owner} id={id ?? detail.id}
+          articleTitle={detail.title} savedId={attempt === 0 ? location.state?.savedChatId : undefined} source={contentText} article={sourceRef} initialQuestion={retryQuestion}
           reload={question => { setRetryQuestion(question); setAttempt(value => value + 1); }} />}
       </div>
+      {location.state?.savedChatId && !reading && !canAsk && !contentError &&
+        <p role="alert" className={styles.citationError}>当前文章无法伴读，这条对话暂时无法打开。</p>}
       {returnToAssistant}
       {images.length > 0 && (
         <dialog ref={dialog} aria-label="图片预览" className={styles.preview}

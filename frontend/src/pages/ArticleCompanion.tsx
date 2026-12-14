@@ -4,7 +4,7 @@ import { getBaseUrl } from "@/services/apiClient";
 import { computeSha256 } from "@/services/knowpostService";
 import { answerError, ArticleAnswerError, readArticleAnswer, type ArticleClaim, type ArticleAnswerEvent } from "@/services/articleAnswer";
 import { ChatBookmark } from "./ChatBookmark";
-import { readingChat, recoverReading, shelfKey, type Bookmark, type SavedChat } from "./savedChats";
+import { openChat, readingChat, recoverReading, SavedChatError, shelfKey, type Bookmark, type SavedChat } from "./savedChats";
 import { displayAnswer } from "./liveAnswer";
 import { sourceTargets } from "./articleSource";
 import { numberCitations, quotePreview } from "./chatCitations";
@@ -25,16 +25,20 @@ type Answer = {
 type Props = {
   owner: string | null;
   id: string;
+  articleTitle: string;
+  savedId?: string;
   source: string;
   article: RefObject<HTMLDivElement>;
   initialQuestion: string;
   reload: (question: string) => void;
 };
 
-export default function ArticleCompanion({ owner, id, source, article, initialQuestion, reload }: Props) {
+export default function ArticleCompanion({ owner, id, articleTitle, savedId, source, article, initialQuestion, reload }: Props) {
   const [draft, setDraft] = useState(initialQuestion);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [bookmark, setBookmark] = useState<Bookmark | null>(null);
+  const [opening, setOpening] = useState(!!savedId);
+  const [openError, setOpenError] = useState("");
   const sourceHash = useRef("");
   // Only explicitly bookmarked turns survive navigation. The model receives each question independently.
   const [history, setHistory] = useState<Answer[]>([]);
@@ -123,9 +127,33 @@ export default function ArticleCompanion({ owner, id, source, article, initialQu
     setAnswer(saved.at(-1)!);
   }
 
+  useEffect(() => {
+    if (!savedId) return;
+    const run = new AbortController();
+    const { signal } = run;
+    const load = async () => {
+      try {
+        const mark = await openChat(shelfKey(owner, id), savedId, signal, restore);
+        if (!signal.aborted) setBookmark(mark);
+      } catch (reason) {
+        if (!signal.aborted) setOpenError(reason instanceof SavedChatError ? reason.message : "无法核对这条对话的原文。");
+      } finally {
+        if (!signal.aborted) {
+          setOpening(false);
+          window.requestAnimationFrame(() => {
+            if (!signal.aborted) thread.current?.closest("aside")?.scrollIntoView({ block: "start" });
+          });
+        }
+      }
+    };
+    void load();
+    return () => run.abort();
+  }, [savedId, owner, id, source]);
+
   async function ask(input: string) {
     const question = input.trim();
-    if (!question || question.length > 400 || controller.current) return;
+    if (!question || question.length > 400 || controller.current || opening) return;
+    setOpenError("");
     const run = new AbortController();
     controller.current = run;
     const { signal } = run;
@@ -211,14 +239,14 @@ export default function ArticleCompanion({ owner, id, source, article, initialQu
       className={chat.chat + " " + chat.companion}>
       <ChatHeading id="companion-title" title="文章伴读">
         <div className={styles.tools}>
-          <button type="button" className={styles.quickAsk} disabled={loading}
+          <button type="button" className={styles.quickAsk} disabled={loading || opening}
             title={excerptsOnly ? "长文仅读取相关选段" : "总结本文要点"}
             onClick={() => void ask(excerptsOnly ? "选段中的要点是什么？" : "这篇文章的要点是什么？")}>
             {excerptsOnly ? "读选段" : "读这篇"}
           </button>
           <ChatBookmark shelf={shelfKey(owner, id)} bookmark={bookmark} setBookmark={setBookmark}
-            count={history.length + (answer?.phase === "done" ? 1 : 0)} disabled={loading}
-            snapshot={() => readingChat(sourceHash.current, turns)} restore={restore} />
+            count={history.length + (answer?.phase === "done" ? 1 : 0)} disabled={loading || opening}
+            snapshot={() => readingChat(sourceHash.current, turns, articleTitle)} />
           {turns.length > 0 && <button type="button" aria-label="新对话" title="新对话" onClick={newChat}>
             <CreateIcon width={18} height={18} aria-hidden />
           </button>}
@@ -250,9 +278,11 @@ export default function ArticleCompanion({ owner, id, source, article, initialQu
           );
         })}
       </div>
+      {opening && <p role="status" className={chat.restore}>正在核对原文…</p>}
+      {openError && <p role="alert" className={chat.restore}>{openError}</p>}
       <ChatComposer id="article-question" inputRef={inputRef} draft={draft} setDraft={setDraft}
         placeholder={excerptsOnly ? "问问相关选段…" : "问问这篇文章…"}
-        busy={loading} onSubmit={() => void ask(draft)} onStop={loading ? stop : undefined} />
+        busy={loading || opening} onSubmit={() => void ask(draft)} onStop={loading ? stop : undefined} />
       {cited && <button className={styles.returnAnswer} type="button" onClick={backToAnswer}>返回回答 ↑</button>}
     </aside>
   );
