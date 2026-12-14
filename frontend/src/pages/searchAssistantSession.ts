@@ -3,12 +3,31 @@ import type { SearchClaim, SearchSource } from "@/services/searchAnswerEvents";
 
 export type SelectedPost = { id: string; title: string };
 export type SearchTurn = {
+  id: number;
   question: string;
   sources: SearchSource[];
   claims: SearchClaim[];
   insufficient?: string;
   contextId?: string;
 };
+
+export function numberCitations(turn: Pick<SearchTurn, "claims" | "sources">) {
+  // Number exact excerpts in reading order. Two passages from one article can lead to different places.
+  const references: SearchSource[] = [];
+  const passages = turn.claims.map(claim => {
+    const numbers = new Set<number>();
+    for (const ref of claim.citations) {
+      const index = references.findIndex(source => source.postId === ref.postId && source.line === ref.line
+        && source.endLine === ref.endLine && source.quote === ref.quote);
+      numbers.add(index < 0 ? references.push(ref) : index + 1);
+    }
+    return { text: claim.text, numbers: [...numbers] };
+  });
+  for (const preview of turn.sources) {
+    if (!references.some(item => item.postId === preview.postId)) references.push(preview);
+  }
+  return { references, passages };
+}
 
 type SearchDraft = { question: string; selected: SelectedPost[] };
 type LoginDraft = SearchDraft & { ticket: string; expires: number };
@@ -18,6 +37,8 @@ type OpenCitation = SearchDraft & {
   searchInput: string;
   contextId: string;
   scrollY: number;
+  chatScroll: number;
+  expandedTurns: number[];
   citationTicket: string;
   source: SearchSource;
   turns: SearchTurn[];

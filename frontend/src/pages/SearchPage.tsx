@@ -146,14 +146,10 @@ const SearchView = ({ term, signedIn, accessToken, owner, draftTicket, onSubmit 
           onSubmit={() => submit(q)}
         />
         <div className={styles.suggestions}>
-          <span>试试搜索</span>
           {["Java", "CSS", "摄影", "城市步行", "阅读", "早八早餐"].map(keyword => (
             <button key={keyword} onClick={() => submit(keyword)}>{keyword}</button>
           ))}
         </div>
-        {!signedIn && <p className={styles.hint}>
-          可搜索公开知文的标题、摘要和标签。<Link to="/login" state={{ from: returnAfterLogin }}>登录</Link>后可搜索全文。
-        </p>}
         <SearchAssistantPanel
           accessToken={accessToken}
           owner={owner}
@@ -164,8 +160,9 @@ const SearchView = ({ term, signedIn, accessToken, owner, draftTicket, onSubmit 
         />
         {term && <div className={styles.results}>
           <div className={styles.status} role="status">
-            {results.length > 0 && <span>已显示 {results.length} 篇知文</span>}
+            {results.length > 0 && <span>{more && "已显示 "}{results.length} 篇知文</span>}
             {busy ? <span>搜索中…</span> : !problem && !results.length && !more && "没找到相关知文，试试更短的词。"}
+            {!signedIn && <Link className={styles.fullText} to="/login" state={{ from: returnAfterLogin }}>登录搜全文</Link>}
           </div>
           <div className={feedStyles.list}>
             {results.map(item => {

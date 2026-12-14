@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
-import { SparkIcon } from "@/components/icons/Icon";
+import { ChevronIcon, CreateIcon } from "@/components/icons/Icon";
 import { askSearchAssistant, checkSearchAnswer } from "@/services/searchAssistant";
 import { SearchAnswerError, type SearchSource } from "@/services/searchAnswerEvents";
-import { newLoginDraft, discardOpenCitation, saveOpenCitation, readOpenCitation, type SearchTurn, type SelectedPost } from "./searchAssistantSession";
-import styles from "./SearchPage.module.css";
+import {
+  discardOpenCitation, newLoginDraft, numberCitations, readOpenCitation, saveOpenCitation,
+  type SearchTurn, type SelectedPost
+} from "./searchAssistantSession";
+import styles from "./SearchAssistantPanel.module.css";
 
 type Props = {
   accessToken?: string;
@@ -33,6 +36,10 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   const [notice, setNotice] = useState("");
   const [needsLogin, setNeedsLogin] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const thread = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
+  const returning = useRef(!!restored);
   const request = useRef<AbortController | null>(null);
   const citationRequest = useRef<AbortController | null>(null);
   const restoreRequest = useRef<AbortController | null>(null);
@@ -40,6 +47,39 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   const priorScope = useRef(scopeKey);
   const contextId = turns.at(-1)?.contextId;
   const busy = active !== null || checking || opening || (!!accessToken && isLoading);
+
+  useLayoutEffect(() => {
+    const field = inputRef.current;
+    if (!field) return;
+    field.style.height = "auto";
+    field.style.height = field.scrollHeight + "px";
+  }, [draft]);
+
+  // Make room for the answer above the composer, including on phones with a fixed bottom bar.
+  const activeId = active?.id;
+  useLayoutEffect(() => {
+    if (activeId === undefined) return;
+    panel.current?.scrollIntoView({
+      block: "start",
+      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"
+    });
+  }, [activeId]);
+
+  // Keep the reader in place when they scroll back or return from an original article.
+  useLayoutEffect(() => {
+    const log = thread.current;
+    if (!log || checking) return;
+    if (returning.current && restored) {
+      returning.current = false;
+      const details = log.querySelectorAll("details");
+      for (const index of restored.expandedTurns) {
+        if (details[index]) details[index].open = true;
+      }
+      log.scrollTop = restored.chatScroll;
+    } else if (followLatest.current) {
+      log.scrollTop = log.scrollHeight;
+    }
+  }, [turns, active, checking, restored]);
 
   useEffect(() => () => {
     request.current?.abort();
@@ -150,7 +190,8 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
-    let turn: SearchTurn = { question, sources: [], claims: [] };
+    let turn: SearchTurn = { id: (turns.at(-1)?.id ?? 0) + 1, question, sources: [], claims: [] };
+    followLatest.current = true;
     setActive(turn);
     setStatus("正在查找相关原文…");
     setNotice("");
@@ -216,7 +257,10 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
       }
       const ticket = saveOpenCitation({
         owner, entryKey: location.key,
-        searchInput, question: draft, selected, turns, contextId, source, scrollY: window.scrollY
+        searchInput, question: draft, selected, turns, contextId, source, scrollY: window.scrollY,
+        chatScroll: thread.current?.scrollTop ?? 0,
+        expandedTurns: Array.from(thread.current?.querySelectorAll("details") ?? [])
+          .flatMap((element, i) => element.open ? [i] : [])
       });
       navigate("/post/" + source.postId, { state: { assistantCitation: ticket } });
     } catch {
@@ -230,70 +274,155 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   }
 
   const shown = active ? [...turns, active] : turns;
+  const sendLabel = !accessToken || !owner || needsLogin ? "登录后发送" : "发送";
+  const waiting = checking || opening;
 
   return (
-    <section id="search-assistant" className={styles.assistant} aria-labelledby="search-assistant-title">
-      <header className={styles.assistantHeader}>
-        <h2 id="search-assistant-title"><SparkIcon width={19} height={19} />问知光</h2>
-        {turns.length > 0 && !checking && <button type="button" onClick={() => {
+    <section id="search-assistant" ref={panel} className={styles.chat} aria-labelledby="search-assistant-title">
+      <header className={styles.heading}>
+        <h2 id="search-assistant-title"><LightMark />问知光</h2>
+        {shown.length > 0 && <button type="button" onClick={() => {
           newQuestion();
+          setDraft("");
           inputRef.current?.focus();
-        }}>开始新问题</button>}
+        }}><CreateIcon width={17} height={17} aria-hidden />新对话</button>}
       </header>
-      <p className={styles.scope}>{selected.length ? "只比较已选的 " + selected.length + " 篇知文" : "从公开知文中找依据"}</p>
-      {selected.length > 0 && <ul className={styles.selection}>
-        {selected.map(post => <li key={post.id}>
-          <button type="button" disabled={checking || opening} onClick={() => onRemove(post.id)} aria-label={"取消选择 " + post.title}>
-            {post.title} ×
-          </button>
-        </li>)}
-      </ul>}
-      <div className={styles.turns} aria-busy={checking || !!active}>
-        {shown.map((turn, index) => <section className={styles.turn} key={index} aria-label={"回答 " + (index + 1)}>
-          <h3>{turn.question}</h3>
-          {!!turn.sources.length && <details className={styles.sources} open={index === shown.length - 1 || undefined}>
-            <summary>原文依据 · {new Set(turn.sources.map(source => source.postId)).size} 篇</summary>
-            <ul>{turn.sources.map((source, i) => <li key={i}>
-              <SourceButton source={source} disabled={busy || !turn.contextId}
-                open={() => turn.contextId && void openSource(source, turn.contextId)} />
-            </li>)}</ul>
-          </details>}
-          {turn.claims.map((claim, i) => <div key={i} className={styles.searchClaim}>
-            <p>{claim.text}</p>
-            {claim.citations.map((source, j) => <SourceButton key={j} source={source} disabled={busy || !turn.contextId}
-              open={() => turn.contextId && void openSource(source, turn.contextId)} compact />)}
-          </div>)}
-          {turn.insufficient && <p className={styles.scope}>{turn.insufficient}</p>}
-        </section>)}
+
+      <div className={styles.thread} role="log" aria-label="对话" ref={thread}
+        onScroll={({currentTarget: el}) => {
+          followLatest.current = el.scrollHeight - el.clientHeight - el.scrollTop < 28;
+        }}>
+        {shown.map(turn => (
+          <Exchange key={turn.id} turn={turn} busy={busy}
+            streaming={turn === active} status={status}
+            open={source => turn.contextId && void openSource(source, turn.contextId)} />
+        ))}
       </div>
-      {(checking || opening || status) && <p className={styles.scope} role="status">
-        {checking || opening ? "正在核对引用的版本…" : status}
-      </p>}
-      {notice && <p className={styles.searchNotice} role="alert">{notice}</p>}
-      <form className={styles.askForm} onSubmit={event => { event.preventDefault(); void submit(); }}>
-        <label htmlFor="search-question">{contextId ? "继续问这几篇" : "你想了解什么？"}</label>
-        <textarea id="search-question" ref={inputRef} rows={2} maxLength={400} value={draft}
-          onChange={event => setDraft(event.target.value)} disabled={busy}
-          placeholder="用一句话说说你想了解的内容" />
-        <div>
-          {!contextId && searchInput.trim() && draft !== searchInput.trim() && <button type="button" disabled={busy}
-            onClick={() => { setDraft(searchInput.trim().slice(0, 400)); inputRef.current?.focus(); }}>用搜索词提问</button>}
-          {active ? <button className={styles.askButton} type="button" onClick={() => { stop(); setNotice("已停止回答。"); }}>停止回答</button> :
-            <button className={styles.askButton} type="submit" disabled={busy || !draft.trim()}>
-              {!accessToken || !owner || needsLogin ? "登录后提问" : contextId ? "继续问" : "提问"}
-            </button>}
+      {waiting && <p className={styles.notice} role="status">正在核对原文…</p>}
+      {notice && <p className={styles.notice} role="alert">{notice}</p>}
+
+      <form className={styles.composer} onSubmit={event => { event.preventDefault(); void submit(); }}>
+        {selected.length > 0 && <ul className={styles.selection} aria-label="已选知文">
+          {selected.map(post => <li key={post.id}>
+            <button type="button" disabled={waiting} onClick={() => onRemove(post.id)}
+              aria-label={"取消选择 " + post.title} title={post.title}>
+              <PageIcon /><span>{post.title}</span>
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="m4 4 8 8m0-8-8 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+              </svg>
+            </button>
+          </li>)}
+        </ul>}
+        <div className={styles.inputRow}>
+          <textarea id="search-question" ref={inputRef} rows={1} maxLength={400} value={draft}
+            aria-label="给知光发消息" placeholder={contextId ? "继续追问…" : "给知光发消息…"}
+            enterKeyHint="send" readOnly={busy} onChange={event => setDraft(event.target.value)}
+            onKeyDown={event => {
+              if (event.key !== "Enter" || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey ||
+                  event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              event.preventDefault();
+              void submit();
+            }} />
+          {!contextId && !draft && !busy && searchInput.trim() && <button className={styles.insert}
+            type="button" title={"填入搜索词 · " + searchInput.trim()} aria-label="填入搜索词"
+            onClick={() => { setDraft(searchInput.trim().slice(0, 400)); inputRef.current?.focus(); }}>
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6"
+              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M16 4 5 15M5 6v9h9" />
+            </svg>
+          </button>}
+          {active ? <button key="stop" className={styles.send} type="button" aria-label="停止回答" title="停止回答"
+            onClick={() => { stop(); setNotice("已停止回答。"); inputRef.current?.focus(); }}>
+            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+              <rect x="3" y="3" width="12" height="12" rx="2.5" fill="currentColor" />
+            </svg>
+          </button> :
+          <button key="send" className={styles.send} type="submit" disabled={busy || !draft.trim()}
+            aria-label={sendLabel} title={sendLabel}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3"
+              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 20V4m-7 7 7-7 7 7" />
+            </svg>
+          </button>}
         </div>
       </form>
     </section>
   );
 }
 
-function SourceButton({ source, disabled, open, compact }: { source: SearchSource; disabled: boolean; open: () => void; compact?: boolean }) {
+type ExchangeProps = {
+  turn: SearchTurn;
+  streaming: boolean;
+  busy: boolean;
+  status: string;
+  open: (source: SearchSource) => void;
+};
+
+function Exchange({ turn, streaming, busy, status, open }: ExchangeProps) {
+  const { references, passages } = numberCitations(turn);
+  const disabled = busy || !turn.contextId;
   return (
-    <button type="button" className={compact ? styles.reference : styles.sourceCard} onClick={open} disabled={disabled}>
-      <span>{source.title}{source.author ? " · " + source.author : ""}</span>
-      <q>{source.quote}</q>
-      <span>查看原文 →</span>
-    </button>
+    <section className={styles.exchange}>
+      <p className={styles.question} data-message="user" aria-label="我">{turn.question}</p>
+      <div className={styles.reply} data-message="assistant" aria-label="知光">
+        <span className={styles.avatar}><LightMark /></span>
+        <div className={styles.bubble}>
+          {passages.map(({ text, numbers }, i) => <p key={i}>{text}
+            {numbers.map(n => {
+              const source = references[n - 1];
+              return <button key={n} type="button" className={styles.citation} data-citation={n} disabled={disabled}
+                aria-label={"查看原文 " + n + "，" + source.title} title={source.title + "\n" + source.quote}
+                onClick={() => open(source)}>{n}</button>;
+            })}
+          </p>)}
+          {turn.insufficient && <p>{turn.insufficient}</p>}
+          {streaming && !turn.insufficient && <span className={styles.typing} role="status" aria-label={status || "正在回答"}>
+            <i /><i /><i />
+          </span>}
+          {!!references.length && <details className={styles.sources} open={turn.insufficient ? true : undefined}>
+            <summary onClick={event => {
+              // Only reveal a list opened by the reader. Restored lists keep their saved position.
+              const details = event.currentTarget.closest("details");
+              window.requestAnimationFrame(() => {
+                if (details?.open) details.scrollIntoView({ block: "nearest" });
+              });
+            }}>
+              <PageIcon />{references.length} 处原文<ChevronIcon width={14} height={14} aria-hidden />
+            </summary>
+            <ol>{references.map((source, i) => (
+              <li key={i}>
+                <button type="button" disabled={disabled} onClick={() => open(source)}
+                  aria-label={"查看原文 " + (i + 1) + "，" + source.title + "，" + source.quote}>
+                  <span className={styles.ordinal}>{i + 1}</span>
+                  <span className={styles.excerpt}>
+                    <strong>{source.title}{source.author && <span> · {source.author}</span>}</strong>
+                    <q>{source.quote}</q>
+                  </span>
+                  <ChevronIcon width={16} height={16} aria-hidden />
+                </button>
+              </li>
+            ))}</ol>
+          </details>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function LightMark() {
+  return (
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M10.3 3.1c.23-.83 1.4-.83 1.62 0l1.06 3.94c.62 2.27 2.39 4.05 4.66 4.66l3.07.83c.81.22.81 1.38 0 1.6l-3.07.83a6.65 6.65 0 0 0-4.66 4.66l-.69 2.55a1.22 1.22 0 0 1-2.36 0l-.69-2.55a6.65 6.65 0 0 0-4.66-4.66l-3.07-.83c-.81-.22-.81-1.38 0-1.6l3.07-.83a6.65 6.65 0 0 0 4.66-4.66z" />
+      <path d="m19.3.9.8 2.6c.16.53.58.95 1.12 1.12l2.28.7-2.28.71c-.54.17-.96.59-1.12 1.12l-.8 2.6-.8-2.6a1.7 1.7 0 0 0-1.12-1.12l-2.28-.7 2.28-.71c.54-.17.96-.59 1.12-1.12z" />
+    </svg>
+  );
+}
+
+function PageIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor"
+      strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M11 2H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6zM11 2v4h4M6 9h6M6 12h4" />
+    </svg>
   );
 }

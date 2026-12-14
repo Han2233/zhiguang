@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readSearchAnswer, SearchAnswerError } from "../src/services/searchAnswerEvents.ts";
+import { numberCitations } from "../src/pages/searchAssistantSession.ts";
 
 const source = {
   postId: "390160067753807872", title: "两扇食堂窗口", author: "作者", version: "v1",
@@ -62,4 +63,24 @@ test("missing terminal event rejects a previously displayed claim", async () => 
 test("model interruption can still leave links to checked source previews", async () => {
   const interrupted = { type: "insufficient", text: "暂时无法完成总结，可以先查看原文。" };
   assert.deepEqual(await read([sources, claim, interrupted, done]), [sources, claim, interrupted, done]);
+});
+
+test("chat numbers exact passages in first-use order, reusing a number across claims", () => {
+  const other = { ...source, postId: "123", title: "另一篇" };
+  const repeated = { ...cited, line: 9, endLine: 9 };
+  const { references, passages } = numberCitations({
+    sources: [other, source],
+    claims: [
+      { text: "先引用第五行。", citations: [cited, { ...cited }] },
+      { text: "再引用另一段相同文字。", citations: [repeated, cited] }
+    ]
+  });
+  assert.deepEqual(passages.map(p => p.numbers), [[1], [2, 1]]);
+  assert.deepEqual(references, [cited, repeated, other]);
+});
+
+test("without an answer, available originals are still listed once per article", () => {
+  const { references, passages } = numberCitations({ sources: [source, cited], claims: [] });
+  assert.deepEqual(passages, []);
+  assert.deepEqual(references, [source]);
 });
