@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { migrateAccountChats } from "./services/chatArchive";
 import { useAuth } from "./context/AuthContext";
 import { assistantOwner, clearAnotherAccount } from "./pages/searchAssistantSession";
 import { Navigate, Route, Routes } from "react-router-dom";
@@ -13,9 +14,12 @@ import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 
 function App() {
-  const { user, tokens } = useAuth();
+  const { user, tokens, isLoading } = useAuth();
   const owner = assistantOwner(user, tokens?.accessToken);
   useEffect(() => clearAnotherAccount(owner), [owner]);
+  useEffect(() => {
+    if (!isLoading && owner && tokens?.accessToken) void migrateAccountChats(owner, tokens.accessToken);
+  }, [isLoading, owner, tokens?.accessToken]);
   return (
     <Routes>
       <Route path="/" element={<HomePage />} />

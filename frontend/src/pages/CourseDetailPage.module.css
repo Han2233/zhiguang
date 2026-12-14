@@ -56,7 +56,16 @@
 .next { right:10px; }
 @media(max-width:940px) {
   .reader { grid-template-columns:minmax(0,1fr); gap:25px; max-width:740px; }
-  .mobileCompanion { display:inline-block; color:var(--color-primary-strong); font-size:14px; margin:0 0 16px; }
+  .mobileCompanion {
+    display:inline-flex; align-items:center; gap:5px; margin:0 0 16px;
+    padding:5px 9px 5px 10px; border:1px solid #f4d9c9; border-radius:999px;
+    background:linear-gradient(105deg,#ffede1,#fff7f1); color:#ae3c1b;
+    font-size:12px; line-height:16px; font-weight:550; vertical-align:top;
+  }
+  .mobileCompanion svg:first-child { width:15px; height:15px; color:var(--color-primary); }
+  .mobileCompanion svg:last-child { transform:rotate(90deg); stroke-width:2; margin-left:-2px; }
+  .mobileCompanion:hover, .mobileCompanion:focus-visible { background:#ffe8da; border-color:#efbea1; }
+  .mobileCompanion:active { background:#ffdfcd; }
   .returnAnswer { position:fixed; right:var(--gutter); bottom:24px; z-index:20; padding:10px 18px; box-shadow:var(--shadow-card); }
 }
 @media(max-width:720px) {

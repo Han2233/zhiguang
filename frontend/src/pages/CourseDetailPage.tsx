@@ -13,6 +13,7 @@ import LikeFavBar from "@/components/common/LikeFavBar";
 import FollowButton from "@/components/common/FollowButton";
 
 import ArticleCompanion from "./ArticleCompanion";
+import { LightMark } from "./AssistantChat";
 import { markSourceLines, sourceTargets } from "./articleSource";
 import { assistantOwner, readOpenCitation } from "./searchAssistantSession";
 import { checkSearchAnswer } from "@/services/searchAssistant";
@@ -163,11 +164,13 @@ const CourseDetail = ({ id }: { id?: string }) => {
               initialState={{ liked: detail.liked, faved: detail.faved }}
             />
           </div>
-          {canAsk && <button type="button" className={styles.mobileCompanion} onClick={() => {
+          {canAsk && <button type="button" className={styles.mobileCompanion} aria-controls="article-companion" onClick={() => {
             const panel = document.getElementById("article-companion");
             panel?.focus({ preventScroll: true });
             panel?.scrollIntoView({ block: "start" });
-          }}>问这篇文章 ↓</button>}
+          }}>
+            <LightMark />问这篇文章<ChevronIcon width={13} height={13} aria-hidden />
+          </button>}
           {images.length > 0 && <div className={styles.gallery}>
             {images.map((src, index) => (
               <button key={index} onClick={() => { setPreviewIndex(index); dialog.current?.showModal(); }}
@@ -183,7 +186,7 @@ const CourseDetail = ({ id }: { id?: string }) => {
             {detail.tags?.map(tag => <Link key={tag} to={"/search?" + new URLSearchParams({q:tag})}>#{tag}</Link>)}
           </div>
         </article>
-        {canAsk && <ArticleCompanion key={JSON.stringify([id, body.version, owner])} owner={owner} id={id ?? detail.id}
+        {canAsk && <ArticleCompanion key={JSON.stringify([id, body.version, owner])} accessToken={tokens?.accessToken} id={id ?? detail.id}
           articleTitle={detail.title} savedId={attempt === 0 ? location.state?.savedChatId : undefined} source={contentText} article={sourceRef} initialQuestion={retryQuestion}
           reload={question => { setRetryQuestion(question); setAttempt(value => value + 1); }} />}
       </div>

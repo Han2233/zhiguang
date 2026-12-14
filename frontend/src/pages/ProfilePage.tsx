@@ -1,4 +1,5 @@
 import ProfileChats from "./ProfileChats";
+import { LightMark } from "./AssistantChat";
 import { assistantOwner } from "./searchAssistantSession";
 import { appendPosts } from "./discovery";
 import { useEffect, useState } from "react";
@@ -12,7 +13,6 @@ import { ArrowRightIcon } from "@/components/icons/Icon";
 import { useAuth } from "@/context/AuthContext";
 import { knowpostService } from "@/services/knowpostService";
 import type { FeedItem } from "@/types/knowpost";
-import readingCover from "@/assets/covers/moon-courtyard-reading.jpg";
 import styles from "./ProfilePage.module.css";
 import feedStyles from "./HomePage.module.css";
 
@@ -87,15 +87,13 @@ export default function ProfilePage() {
       <AppLayout header={<MainHeader headline="个人主页" />}>
         <ProfileChats key="guest" owner={null} requested={chats} />
         <section className={styles.guest} aria-labelledby="profile-sign-in">
-          <div className={styles.invitation}>
-            <h2 id="profile-sign-in">登录后查看你的主页</h2>
-            <p>在这里整理已发布的知文，查看关注和粉丝，也可以随时更新个人资料。</p>
-            <div className={styles.actions}>
-              <Link className={styles.login} to="/login" state={{ from: "/profile" }}>登录 <ArrowRightIcon width={16} height={16} aria-hidden="true" /></Link>
-              <Link className={styles.discover} to="/">先逛逛首页</Link>
-            </div>
-          </div>
-          <img className={styles.guestCover} src={readingCover} alt="" />
+          <h2 id="profile-sign-in">
+            <span className={styles.light}><LightMark /></span>
+            登录后可查看你的主页
+          </h2>
+          <Link className={styles.login} to="/login" state={{ from: chats ? "/profile?tab=chats" : "/profile" }}>
+            登录 <ArrowRightIcon width={14} height={14} aria-hidden />
+          </Link>
         </section>
       </AppLayout>
     );

@@ -156,7 +156,7 @@ export function ChatExchange<T extends Reference>({
   );
 }
 
-function LightMark() {
+export function LightMark() {
   return (
     <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
       <path d="M10.3 3.1c.23-.83 1.4-.83 1.62 0l1.06 3.94c.62 2.27 2.39 4.05 4.66 4.66l3.07.83c.81.22.81 1.38 0 1.6l-3.07.83a6.65 6.65 0 0 0-4.66 4.66l-.69 2.55a1.22 1.22 0 0 1-2.36 0l-.69-2.55a6.65 6.65 0 0 0-4.66-4.66l-3.07-.83c-.81-.22-.81-1.38 0-1.6l3.07-.83a6.65 6.65 0 0 0 4.66-4.66z" />

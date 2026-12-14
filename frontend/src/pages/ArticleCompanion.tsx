@@ -4,7 +4,8 @@ import { getBaseUrl } from "@/services/apiClient";
 import { computeSha256 } from "@/services/knowpostService";
 import { answerError, ArticleAnswerError, readArticleAnswer, type ArticleClaim, type ArticleAnswerEvent } from "@/services/articleAnswer";
 import { ChatBookmark } from "./ChatBookmark";
-import { openChat, readingChat, recoverReading, SavedChatError, shelfKey, type Bookmark, type SavedChat } from "./savedChats";
+import { chatMessage, openChat } from "@/services/chatArchive";
+import { readingChat, recoverReading, type Bookmark, type SavedChat } from "./savedChats";
 import { displayAnswer } from "./liveAnswer";
 import { sourceTargets } from "./articleSource";
 import { numberCitations, quotePreview } from "./chatCitations";
@@ -23,7 +24,7 @@ type Answer = {
   pendingText?: string;
 };
 type Props = {
-  owner: string | null;
+  accessToken?: string;
   id: string;
   articleTitle: string;
   savedId?: string;
@@ -33,7 +34,7 @@ type Props = {
   reload: (question: string) => void;
 };
 
-export default function ArticleCompanion({ owner, id, articleTitle, savedId, source, article, initialQuestion, reload }: Props) {
+export default function ArticleCompanion({ accessToken, id, articleTitle, savedId, source, article, initialQuestion, reload }: Props) {
   const [draft, setDraft] = useState(initialQuestion);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [bookmark, setBookmark] = useState<Bookmark | null>(null);
@@ -133,10 +134,10 @@ export default function ArticleCompanion({ owner, id, articleTitle, savedId, sou
     const { signal } = run;
     const load = async () => {
       try {
-        const mark = await openChat(shelfKey(owner, id), savedId, signal, restore);
+        const mark = await openChat(accessToken, id, savedId, signal, restore);
         if (!signal.aborted) setBookmark(mark);
       } catch (reason) {
-        if (!signal.aborted) setOpenError(reason instanceof SavedChatError ? reason.message : "无法核对这条对话的原文。");
+        if (!signal.aborted) setOpenError(chatMessage(reason, "无法核对这条对话的原文。"));
       } finally {
         if (!signal.aborted) {
           setOpening(false);
@@ -148,7 +149,7 @@ export default function ArticleCompanion({ owner, id, articleTitle, savedId, sou
     };
     void load();
     return () => run.abort();
-  }, [savedId, owner, id, source]);
+  }, [savedId, id, source]);
 
   async function ask(input: string) {
     const question = input.trim();
@@ -244,7 +245,7 @@ export default function ArticleCompanion({ owner, id, articleTitle, savedId, sou
             onClick={() => void ask(excerptsOnly ? "选段中的要点是什么？" : "这篇文章的要点是什么？")}>
             {excerptsOnly ? "读选段" : "读这篇"}
           </button>
-          <ChatBookmark shelf={shelfKey(owner, id)} bookmark={bookmark} setBookmark={setBookmark}
+          <ChatBookmark accessToken={accessToken} postId={id} bookmark={bookmark} setBookmark={setBookmark}
             count={history.length + (answer?.phase === "done" ? 1 : 0)} disabled={loading || opening}
             snapshot={() => readingChat(sourceHash.current, turns, articleTitle)} />
           {turns.length > 0 && <button type="button" aria-label="新对话" title="新对话" onClick={newChat}>

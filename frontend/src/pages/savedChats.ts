@@ -124,20 +124,15 @@ export function readChat(storage: Storage, shelf: string, id: string): { updated
   }
 }
 
-// Navigation only carries an opaque ID. Resolve the current account's shelf again on arrival.
-export async function openChat(shelf: string, id: string, signal: AbortSignal,
-  restore: (data: SavedChat, signal: AbortSignal) => Promise<void>): Promise<Bookmark> {
-  if (typeof id !== "string" || !/^[a-f0-9-]{32,36}$/i.test(id)) return invalid();
-  const { data, updatedAt } = readChat(localStorage, shelf, id);
-  await restore(data, signal);
-  return { id, updatedAt, count: data.turns.length };
+export function newChatId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
+    byte.toString(16).padStart(2, "0")).join("");
 }
 
 export function writeChat(storage: Storage, shelf: string, current: Bookmark | null, data: SavedChat): Bookmark {
   if (!data.turns.length) return invalid();
   data.turns.forEach(checkTurn);
-  const id = current?.id ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
-    byte.toString(16).padStart(2, "0")).join("");
+  const id = current?.id ?? newChatId();
   if (current && readChat(storage, shelf, id).updatedAt !== current.updatedAt) {
     throw new SavedChatError("另一页已更新这条对话，请重新打开。");
   }

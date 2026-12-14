@@ -9,7 +9,8 @@ import {
   type SearchTurn, type SelectedPost
 } from "./searchAssistantSession";
 import { ChatBookmark } from "./ChatBookmark";
-import { openChat, recoverSearch, SavedChatError, searchChat, shelfKey, type Bookmark, type SavedChat } from "./savedChats";
+import { chatMessage, openChat } from "@/services/chatArchive";
+import { recoverSearch, SavedChatError, searchChat, type Bookmark, type SavedChat } from "./savedChats";
 import { displayAnswer } from "./liveAnswer";
 import { numberCitations } from "./chatCitations";
 import { ChatComposer, ChatExchange, ChatHeading, PageIcon } from "./AssistantChat";
@@ -98,7 +99,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
       if (signal.aborted) return;
       try {
         if (!restored) {
-          const mark = await openChat(shelfKey(owner), savedId, signal, restore);
+          const mark = await openChat(accessToken, undefined, savedId, signal, restore);
           if (!signal.aborted) setBookmark(mark);
           return;
         }
@@ -109,7 +110,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
           setBookmark(restored.bookmark);
         } else setNotice("参考文章已经更新或回答已过期，请重新提问。");
       } catch (reason) {
-        if (!signal.aborted) setNotice(reason instanceof SavedChatError ? reason.message : "暂时无法核对原回答，请重试。");
+        if (!signal.aborted) setNotice(chatMessage(reason, "暂时无法核对原回答，请重试。"));
       } finally {
         if (!signal.aborted) {
           discardOpenCitation();
@@ -326,7 +327,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     <section id="search-assistant" ref={panel} className={chat.chat} aria-labelledby="search-assistant-title">
       <ChatHeading id="search-assistant-title" title="问知光">
         <div className={styles.tools}>
-          {owner && <ChatBookmark shelf={shelfKey(owner)} bookmark={bookmark} setBookmark={setBookmark}
+          {owner && <ChatBookmark accessToken={accessToken} bookmark={bookmark} setBookmark={setBookmark}
             count={turns.length} disabled={busy} snapshot={() => searchChat(turns, selected)} />}
           {shown.length > 0 && <button type="button" aria-label="新对话" title="新对话" onClick={() => {
             newQuestion();
