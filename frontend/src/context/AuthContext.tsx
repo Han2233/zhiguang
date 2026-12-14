@@ -11,7 +11,6 @@ import type { ReactNode } from "react";
 import { authService, type LoginInput } from "@/services/authService";
 import type {
     AuthenticatedUser,
-    LoginResponse,
     RegisterRequest,
     TokenResponse
 } from "@/types/auth";
@@ -135,16 +134,16 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       return;
     }
 
-    if (!fetchingRef.current) {
+    // Only a session restored from storage needs an initial profile check.
+    // A new login already returns the same profile as /auth/me.
+    if (isLoading && !fetchingRef.current) {
       const task = fetchUser(tokens.accessToken).finally(() => {
         fetchingRef.current = null;
         setIsLoading(false);
       });
       fetchingRef.current = task;
     }
-  }, [tokens, fetchUser]);
-
-  
+  }, [tokens, fetchUser, isLoading]);
 
   const login = useCallback(
     async (payload: LoginInput) => {
@@ -154,9 +153,8 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       persistTokens(nextTokens);
       setUser(response.user);
       persistUser(response.user);
-      await fetchUser(nextTokens.accessToken);
     },
-    [fetchUser]
+    []
   );
 
   const register = useCallback(async (payload: RegisterRequest) => {
