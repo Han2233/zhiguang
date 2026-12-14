@@ -1,6 +1,7 @@
 package com.tongji.knowpost.mapper;
 
 import com.tongji.knowpost.model.KnowPost;
+import com.tongji.knowpost.model.KnowPostSource;
 import com.tongji.knowpost.model.KnowPostDetailRow;
 
 import com.tongji.knowpost.model.KnowPostFeedRow;
@@ -22,6 +23,8 @@ public interface KnowPostMapper {
     void advanceAuthorFeedRevisions(@Param("creatorId") long creatorId);
 
     KnowPost findById(@Param("id") Long id);
+
+    KnowPostSource findSourceById(@Param("id") Long id, @Param("versioned") boolean versioned);
 
     int updateContent(KnowPost post);
 

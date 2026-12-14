@@ -39,6 +39,10 @@ public class PublicFeedRevision {
         }
     }
 
+    public boolean supportsSourceRevision() {
+        return available();
+    }
+
     private boolean available() {
         if (!installed && mapper.hasFeedVersionTable()) {
             installed = true;

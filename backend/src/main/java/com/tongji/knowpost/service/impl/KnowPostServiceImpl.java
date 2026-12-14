@@ -12,6 +12,7 @@ import com.tongji.knowpost.mapper.KnowPostMapper;
 import com.tongji.knowpost.cache.PublicFeedRevision;
 import com.tongji.knowpost.model.KnowPost;
 import com.tongji.knowpost.model.KnowPostDetailRow;
+import com.tongji.knowpost.model.KnowPostSource;
 import com.tongji.knowpost.api.dto.KnowPostDetailResponse;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.tongji.counter.service.CounterService;
@@ -32,7 +33,7 @@ import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
 
 @Service
@@ -50,8 +51,7 @@ public class KnowPostServiceImpl implements KnowPostService {
     private final Cache<String, KnowPostDetailResponse> knowPostDetailCache;
     private final HotKeyDetector hotKey;
     private static final Logger log = LoggerFactory.getLogger(KnowPostServiceImpl.class);
-    private static final int DETAIL_LAYOUT_VER = 1;
-    private final ConcurrentHashMap<String, Object> singleFlight = new ConcurrentHashMap<>();
+    private static final String PUBLIC_DETAIL_PREFIX = "knowpost:detail:v2:";
     private final RagIndexService ragIndexService;
     private final OutboxMapper outboxMapper;
     private final PublicFeedRevision feedRevision;
@@ -304,209 +304,87 @@ public class KnowPostServiceImpl implements KnowPostService {
         return "https://" + ossProperties.getBucket() + "." + ossProperties.getEndpoint() + "/" + objectKey;
     }
 
-    /**
-     * 获取知文详情（含作者信息、图片列表）。
-     * <p>
-     * 流程：
-     * 1. 尝试读取 Redis 缓存。
-     * 2. 若缓存命中，直接返回（需叠加实时计数与用户状态）。
-     * 3. 若缓存未命中，使用 SingleFlight 锁机制防止缓存击穿。
-     * 4. 锁内再次检查缓存（双重检查）。
-     * 5. 若仍未命中，回源查询数据库。
-     * 6. 校验内容状态与访问权限。
-     * 7. 组装数据并写入 Redis 缓存（带随机过期时间与热点自动延期）。
-     * 8. 返回最终结果（叠加用户维度状态）。
-     * </p>
-     *
-     * @param id                    知文 ID
-     * @param currentUserIdNullable 当前用户 ID（可空，用于判断权限与点赞状态）
-     * @return 知文详情响应
-     */
+    /** Authorize against the current article before looking at either shared cache. */
+    @Override
     @Transactional(readOnly = true)
-    public KnowPostDetailResponse getDetail(long id, Long currentUserIdNullable) {
-        // 1. 构造缓存 Key：knowpost:detail:{id}:v{version}
-        String pageKey = "knowpost:detail:" + id + ":v" + DETAIL_LAYOUT_VER;
-
-        // 0. L1 本地缓存（Caffeine）
-        KnowPostDetailResponse local = knowPostDetailCache.getIfPresent(pageKey);
-        if (local != null) {
-            recordHotKeyAndExtendTtl(id, pageKey);
-            log.info("detail source=local key={}", pageKey);
-            return enrichDetailResponse(local, currentUserIdNullable, true);
-        }
-
-        String cached = redis.opsForValue().get(pageKey);
-
-        // 2. 第一次尝试处理缓存命中
-        // 如果缓存中有数据（且不是 "NULL"），则解析并返回
-        KnowPostDetailResponse resp = tryProcessCacheHit(cached, id, pageKey, currentUserIdNullable, "page");
-        if (resp != null) {
-            return resp;
-        }
-
-        // 3. 缓存未命中，进入 SingleFlight 模式
-        // 对同一个 pageKey 加锁，防止高并发下大量请求同时打到数据库（缓存击穿/惊群效应）
-        Object lock = singleFlight.computeIfAbsent(pageKey, k -> new Object());
-        synchronized (lock) {
-            // 4. 双重检查（Double Check）
-            // 在获取锁后，再次检查缓存，因为在排队等待锁的过程中，前一个请求可能已经把数据写入缓存了
-            String again = redis.opsForValue().get(pageKey);
-            try {
-                resp = tryProcessCacheHit(again, id, pageKey, currentUserIdNullable, "page(after-flight)");
-            } catch (BusinessException e) {
-                // 如果缓存中明确记录了 "NULL"（即内容不存在），则直接抛出异常，不再查库
-                singleFlight.remove(pageKey);
-                throw e;
-            }
-            if (resp != null) {
-                // 缓存已由其他线程填充，直接返回
-                singleFlight.remove(pageKey);
-                return resp;
-            }
-
-            // 5. 数据库回源查询
-            KnowPostDetailRow row = mapper.findDetailById(id);
-
-            // 6. 处理内容不存在或已删除的情况
-            // 写入 "NULL" 空值缓存，防止缓存穿透（查询不存在的数据导致一直打数据库）
-            if (row == null || "deleted".equals(row.getStatus())) {
-                // 设置一个较短的过期时间，防止内容被误删后长时间缓存 "NULL"
-                redis.opsForValue().set(pageKey, "NULL", java.time.Duration
-                        .ofSeconds(30 + java.util.concurrent.ThreadLocalRandom.current().nextInt(31)));
-                // 同时清除本地缓存（如果之前有旧数据的话）
-                singleFlight.remove(pageKey);
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "内容不存在");
-            }
-
-            // 7. 权限校验
-            // 公开策略：状态为 published 且可见性为 public 的内容可直接访问
-            // 私有策略：否则仅作者本人可见
-            boolean isPublic = "published".equals(row.getStatus()) && "public".equals(row.getVisible());
-            boolean isOwner = currentUserIdNullable != null && row.getCreatorId() != null
-                    && currentUserIdNullable.equals(row.getCreatorId());
-            if (!isPublic && !isOwner) {
-                singleFlight.remove(pageKey);
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "无权限查看");
-            }
-
-            // 8. 组装响应对象
-            // 解析图片和标签 JSON
-            List<String> images = parseStringArray(row.getImgUrls());
-            List<String> tags = parseStringArray(row.getTags());
-
-            // 此处查询的计数仅作为缓存的基础值，后续 enrich 会刷新
-            Map<String, Long> counts = counterService.getCounts("knowpost", String.valueOf(row.getId()),
-                    List.of("like", "fav"));
-            Long likeCount = counts.getOrDefault("like", 0L);
-            Long favoriteCount = counts.getOrDefault("fav", 0L);
-
-            resp = new KnowPostDetailResponse(
-                    String.valueOf(row.getId()),
-                    row.getTitle(),
-                    row.getDescription(),
-                    row.getContentUrl(),
-                    images,
-                    tags,
-                    String.valueOf(row.getCreatorId()),
-                    row.getAuthorAvatar(),
-                    row.getAuthorNickname(),
-                    row.getAuthorTagJson(),
-                    likeCount,
-                    favoriteCount,
-                    null, // liked 状态暂时留空，由 enrich 填充
-                    null, // faved 状态暂时留空，由 enrich 填充
-                    row.getIsTop(),
-                    row.getVisible(),
-                    row.getType(),
-                    row.getPublishTime());
-
-            // 9. 写入 Redis 缓存
-            try {
-                String json = objectMapper.writeValueAsString(resp);
-                int baseTtl = 60;
-                // 增加随机抖动（Jitter），防止大量缓存同时过期（雪崩）
-                int jitter = ThreadLocalRandom.current().nextInt(30);
-                // 根据热度检测结果动态调整 TTL，热点内容缓存时间更长
-                int target = hotKey.ttlForPublic(baseTtl, pageKey);
-                redis.opsForValue().set(pageKey, json, Duration.ofSeconds(Math.max(target, baseTtl + jitter)));
-
-                // L1 填充
-                knowPostDetailCache.put(pageKey, resp);
-
-                log.info("detail source=db key={}", pageKey);
-            } catch (Exception ignored) {
-            }
-
-            // 10. 释放锁并返回最终结果
-            // 返回前调用 enrich 填充用户维度的 liked/faved 状态
-            singleFlight.remove(pageKey);
-            return enrichDetailResponse(resp, currentUserIdNullable, false);
-        }
-    }
-
-    /**
-     * 尝试处理缓存命中逻辑。
-     *
-     * @param cached    Redis 中读取的缓存字符串
-     * @param id        内容 ID
-     * @param pageKey   页面缓存 Key
-     * @param uid       当前用户 ID
-     * @param sourceLog 日志来源标识
-     * @return 若成功处理命中则返回响应对象，否则返回 null
-     */
-    private KnowPostDetailResponse tryProcessCacheHit(String cached, long id, String pageKey, Long uid,
-            String sourceLog) {
-        // 1. 缓存为空，未命中
-        if (cached == null) {
-            return null;
-        }
-
-        // 2. 命中空值缓存（防止穿透）
-        if ("NULL".equals(cached)) {
+    public KnowPostDetailResponse getDetail(long id, Long viewerId) {
+        boolean versioned = feedRevision.supportsSourceRevision();
+        KnowPostSource source = mapper.findSourceById(id, versioned);
+        if (source == null || "deleted".equals(source.status())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "内容不存在");
         }
 
-        try {
-            // 3. 反序列化缓存数据
-            KnowPostDetailResponse base = objectMapper.readValue(cached, KnowPostDetailResponse.class);
-
-            // L1 填充
-            knowPostDetailCache.put(pageKey, base);
-
-            // 4. 记录热度并尝试续期
-            // 如果该内容正在被高频访问，自动延长其缓存 TTL
-            recordHotKeyAndExtendTtl(id, pageKey);
-            log.info("detail source={} key={}", sourceLog, pageKey);
-
-            // 5. 叠加实时数据（计数与用户状态）并返回
-            return enrichDetailResponse(base, uid, true);
-        } catch (Exception ignored) {
-            // 反序列化失败等异常情况，视为未命中，回源修复
-            return null;
-        }
-    }
-
-    /**
-     * 丰富详情响应：叠加实时计数与用户状态。
-     *
-     * @param base          基础响应对象（来自缓存或 DB）
-     * @param uid           当前用户 ID
-     * @param refreshCounts 是否需要从 CounterService 刷新计数（缓存命中时需要，DB 回源时不需要）
-     * @return 叠加了最新状态的响应对象
-     */
-    private KnowPostDetailResponse enrichDetailResponse(KnowPostDetailResponse base, Long uid, boolean refreshCounts) {
-        Long likeCount = base.likeCount();
-        Long favoriteCount = base.favoriteCount();
-
-        // 1. 刷新计数（仅在走缓存时执行）
-        // 因为缓存中的计数可能是旧的，权威计数在 CounterService (Redis SDS)
-        if (refreshCounts) {
-            Map<String, Long> counts = counterService.getCounts("knowpost", base.id(), List.of("like", "fav"));
-            if (counts != null) {
-                likeCount = counts.getOrDefault("like", likeCount == null ? 0L : likeCount);
-                favoriteCount = counts.getOrDefault("fav", favoriteCount == null ? 0L : favoriteCount);
+        KnowPostDetailResponse base;
+        if (!source.isPublic() || !versioned) {
+            if (!source.isPublic() && (viewerId == null || !viewerId.equals(source.creatorId()))) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "无权限查看");
+            }
+            // Only public, versioned rows may enter a shared cache. Older schemas still serve live details.
+            base = readDetail(source);
+        } else {
+            String key = PUBLIC_DETAIL_PREFIX + id + ":" + source.version();
+            base = knowPostDetailCache.getIfPresent(key);
+            if (base == null) {
+                // One loader per article version, shared by readers within this process.
+                base = knowPostDetailCache.get(key, k -> loadPublicDetail(source, k));
+            } else {
+                recordHotKeyAndExtendTtl(id, key);
+                log.debug("detail source=local key={}", key);
             }
         }
+        return enrichDetailResponse(base, viewerId);
+    }
+
+    private KnowPostDetailResponse loadPublicDetail(KnowPostSource source, String key) {
+        String cached = redis.opsForValue().get(key);
+        if (cached != null) {
+            try {
+                KnowPostDetailResponse base = objectMapper.readValue(cached, KnowPostDetailResponse.class);
+                if (base != null && "public".equals(base.visible()) && source.id().toString().equals(base.id())
+                        && String.valueOf(source.creatorId()).equals(base.authorId())) {
+                    recordHotKeyAndExtendTtl(source.id(), key);
+                    log.debug("detail source=page key={}", key);
+                    return base;
+                }
+            } catch (JsonProcessingException e) {
+                log.debug("Ignoring unreadable public detail cache entry {}", key, e);
+            }
+        }
+
+        KnowPostDetailResponse base = readDetail(source);
+        try {
+            int jitteredTtl = 60 + ThreadLocalRandom.current().nextInt(30);
+            int hotTtl = hotKey.ttlForPublic(60, "knowpost:" + source.id());
+            redis.opsForValue().set(key, objectMapper.writeValueAsString(base),
+                    Duration.ofSeconds(Math.max(jitteredTtl, hotTtl)));
+        } catch (JsonProcessingException | org.springframework.dao.DataAccessException e) {
+            log.debug("Could not fill public detail cache for {}", key, e);
+        }
+        log.debug("detail source=db key={}", key);
+        return base;
+    }
+
+    private KnowPostDetailResponse readDetail(KnowPostSource source) {
+        KnowPostDetailRow row = mapper.findDetailById(source.id());
+        if (row == null || "deleted".equals(row.getStatus())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "内容不存在");
+        }
+        // Also check the full row: a change between reads must never put a private row in the public loader.
+        boolean stillPublic = "published".equals(row.getStatus()) && "public".equals(row.getVisible());
+        if (!Objects.equals(source.creatorId(), row.getCreatorId()) || (source.isPublic() && !stillPublic)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "无权限查看");
+        }
+        return new KnowPostDetailResponse(
+                String.valueOf(row.getId()), row.getTitle(), row.getDescription(), row.getContentUrl(),
+                parseStringArray(row.getImgUrls()), parseStringArray(row.getTags()), String.valueOf(row.getCreatorId()),
+                row.getAuthorAvatar(), row.getAuthorNickname(), row.getAuthorTagJson(), null, null, null, null,
+                row.getIsTop(), row.getVisible(), row.getType(), row.getPublishTime());
+    }
+
+    private KnowPostDetailResponse enrichDetailResponse(KnowPostDetailResponse base, Long uid) {
+        Map<String, Long> counts = counterService.getCounts("knowpost", base.id(), List.of("like", "fav"));
+        long likeCount = counts.getOrDefault("like", 0L);
+        long favoriteCount = counts.getOrDefault("fav", 0L);
 
         // 2. 获取用户维度的状态（是否已点赞/收藏）
         // 这部分数据是个性化的，不能存入公共缓存
@@ -547,8 +425,8 @@ public class KnowPostServiceImpl implements KnowPostService {
     }
 
     private void invalidateCache(long id) {
-        String pageKey = "knowpost:detail:" + id + ":v" + DETAIL_LAYOUT_VER;
-
+        // Evict the legacy unversioned layout during rollout. New keys expire and are isolated by version.
+        String pageKey = "knowpost:detail:" + id + ":v1";
         redis.delete(pageKey);
 
         knowPostDetailCache.invalidate(pageKey);

@@ -2,6 +2,11 @@ package com.tongji.knowpost.api;
 
 import com.tongji.llm.rag.RagIndexService;
 import com.tongji.llm.rag.RagQueryService;
+import com.tongji.llm.rag.ReadingEvent;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.validation.annotation.Validated;
@@ -17,13 +22,22 @@ public class KnowPostRagController {
     private final RagIndexService indexService;
     private final RagQueryService ragQueryService;
 
+    public record ReadingRequest(@NotBlank @Size(max = 400) String question,
+                                 @NotBlank @Pattern(regexp = "(?i)[a-f0-9]{64}") String contentSha256) {}
+
+    @PostMapping(value = "/{id}/qa/answer", produces = MediaType.TEXT_EVENT_STREAM_VALUE,
+            consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Flux<ReadingEvent> answer(@PathVariable("id") long id, @Valid @RequestBody ReadingRequest body) {
+        return ragQueryService.answer(id, body.question(), body.contentSha256(), 5, 2048);
+    }
+
     /**
      * 单篇知文 RAG 问答（WebFlux + Flux 流式输出）。
      * 示例：GET /api/v1/knowposts/{id}/qa/stream?question=...&topK=5&maxTokens=1024
      */
     @GetMapping(value = "/{id}/qa/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<String> qaStream(@PathVariable("id") long id,
-                                 @RequestParam("question") String question,
+                                 @RequestParam(value = "question", required = false) String question,
                                  @RequestParam(value = "topK", defaultValue = "5") int topK,
                                  @RequestParam(value = "maxTokens", defaultValue = "1024") int maxTokens) {
         return ragQueryService.streamAnswerFlux(id, question, topK, maxTokens);

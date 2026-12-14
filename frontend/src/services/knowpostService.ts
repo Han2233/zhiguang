@@ -146,7 +146,7 @@ export async function uploadToPresigned(putUrl: string, headers: Record<string, 
   return { etag };
 }
 
-export async function computeSha256(file: File) {
+export async function computeSha256(file: Blob) {
   const buf = await file.arrayBuffer();
   const digest = await crypto.subtle.digest("SHA-256", buf);
   const hex = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");

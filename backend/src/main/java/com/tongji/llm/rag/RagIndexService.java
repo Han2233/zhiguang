@@ -13,7 +13,6 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
-import org.springframework.web.client.RestTemplate;
 
 import java.util.*;
 
@@ -31,12 +30,11 @@ public class RagIndexService {
     private final VectorStore vectorStore;
     // 数据访问：根据 postId 查询知文详情（含 contentUrl、指纹等）
     private final KnowPostMapper knowPostMapper;
-    // 拉取 Markdown 正文内容
-    private final RestTemplate http = new RestTemplate();
     // 直接使用 ES 客户端做指纹判断和删除旧切片
     private final ElasticsearchClient es;
     // ES 相关配置（索引名等）
     private final EsProperties esProps;
+    private final ArticleBodyReader reader;
 
     public void ensureIndexed(long postId) {
         // 当前策略：在问答前直接尝试重建（指纹未变化时会跳过）
@@ -71,7 +69,13 @@ public class RagIndexService {
         }
 
         // 抓取 Markdown 正文
-        String text = fetchContent(row.getContentUrl());
+        String text;
+        try {
+            text = reader.read(row.getContentUrl(), currentSha);
+        } catch (RuntimeException ignored) {
+            log.warn("Post {} content unavailable or outdated", postId);
+            return 0;
+        }
         if (!StringUtils.hasText(text)) {
             log.warn("Post {} content empty", postId);
             return 0;
@@ -165,18 +169,6 @@ public class RagIndexService {
     private static String asString(Object o) {
         // 统一处理 null → String 的转换
         return o == null ? null : String.valueOf(o);
-    }
-
-    /**
-     * 拉取正文内容（Markdown 文本）。
-     */
-    private String fetchContent(String url) {
-        try {
-            return http.getForObject(url, String.class);
-        } catch (Exception e) {
-            log.error("Fetch content failed: {}", e.getMessage());
-            return null;
-        }
     }
 
     /**

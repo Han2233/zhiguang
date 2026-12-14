@@ -15,7 +15,9 @@
     <insert id="advanceFeedRevisions">
         INSERT INTO know_post_feed_versions (scope_key, revision)
         SELECT scopes.scope_key, 1
-        FROM (SELECT 'public' AS scope_key UNION ALL SELECT CONCAT('mine:', #{creatorId})) AS scopes
+        FROM (SELECT 'public' AS scope_key
+              UNION ALL SELECT CONCAT('mine:', #{creatorId})
+              UNION ALL SELECT CONCAT('source:', #{id})) AS scopes
         WHERE EXISTS (SELECT 1 FROM know_posts
                       WHERE id = #{id} AND creator_id = #{creatorId} AND status IN ('published', 'deleted'))
         ORDER BY scopes.scope_key
@@ -31,6 +33,21 @@
         ORDER BY scopes.scope_key
         ON DUPLICATE KEY UPDATE revision = revision + 1
     </insert>
+
+    <!-- Read source eligibility and its revision together, before touching cached content. -->
+    <select id="findSourceById" resultType="com.tongji.knowpost.model.KnowPostSource" useCache="false">
+        SELECT p.id, p.creator_id AS creatorId, p.status, p.visible, p.title,
+               p.content_url AS contentUrl, p.content_sha256 AS contentSha256, p.content_etag AS contentEtag,
+               <choose>
+                   <when test="versioned">COALESCE(v.revision, 0)</when>
+                   <otherwise>0</otherwise>
+               </choose> AS revision
+        FROM know_posts p
+        <if test="versioned">
+            LEFT JOIN know_post_feed_versions v ON v.scope_key = CONCAT('source:', p.id)
+        </if>
+        WHERE p.id = #{id}
+    </select>
 
     <resultMap id="KnowPostResultMap" type="com.tongji.knowpost.model.KnowPost">
         <id property="id" column="id" />

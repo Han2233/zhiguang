@@ -1,4 +1,4 @@
-const getBaseUrl = () => {
+export const getBaseUrl = () => {
   const envBase = import.meta.env.VITE_API_BASE_URL as string | undefined;
   // 默认使用相对路径，配合 Vite dev proxy，在生产通过环境变量显式配置。
   return envBase?.replace(/\/$/, "") ?? "";

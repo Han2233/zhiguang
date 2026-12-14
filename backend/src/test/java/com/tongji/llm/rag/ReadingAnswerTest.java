@@ -1,0 +1,180 @@
+package com.tongji.llm.rag;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tongji.common.exception.BusinessException;
+import com.tongji.knowpost.cache.PublicFeedRevision;
+import com.tongji.knowpost.mapper.KnowPostMapper;
+import com.tongji.knowpost.model.KnowPostSource;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.vectorstore.SearchRequest;
+import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.test.util.ReflectionTestUtils;
+import reactor.core.publisher.Flux;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class ReadingAnswerTest {
+    private static final String BODY = "# 数据\r\n\r\n甲窗口等了 14 分钟。\r\n乙五次都赶得上。";
+    private static final String SHA = ArticleBodyReader.sha256(BODY.getBytes(StandardCharsets.UTF_8));
+    private static final String FIRST = "{\"block\":2,\"text\":\"建议乙\",\"quote\":\"乙五次都赶得上。\"}";
+    private static final String SECOND = "{\"block\":2,\"text\":\"甲有风险\",\"quote\":\"甲窗口等了 14 分钟。\"}";
+    private final KnowPostMapper posts = mock(KnowPostMapper.class);
+    private final RagIndexService index = mock(RagIndexService.class);
+    private final ChatClient chat = mock(ChatClient.class);
+    private final ArticleBodyReader reader = mock(ArticleBodyReader.class);
+    private final VectorStore vectors = mock(VectorStore.class);
+    private final RagQueryService service = new RagQueryService(vectors, chat, index, posts,
+            new PublicFeedRevision(posts), reader, new ObjectMapper());
+    private final KnowPostSource article = source("published", "public", 1);
+
+    private KnowPostSource source(String status, String visible, long revision) {
+        return new KnowPostSource(17L, 10L, status, visible, "排队", "url", SHA, "etag", revision);
+    }
+
+    private void allow() {
+        when(posts.hasFeedVersionTable()).thenReturn(true);
+        when(posts.findSourceById(17L, true)).thenReturn(article);
+        when(reader.read("url", SHA)).thenReturn(BODY);
+    }
+
+    private void generate(Flux<String> deltas) {
+        var request = mock(ChatClient.ChatClientRequestSpec.class, RETURNS_SELF);
+        var response = mock(ChatClient.StreamResponseSpec.class);
+        when(chat.prompt()).thenReturn(request);
+        when(request.stream()).thenReturn(response);
+        when(response.content()).thenReturn(deltas);
+    }
+
+    private List<ReadingEvent> collect(String sha) {
+        return service.answer(17, "该排哪边？", sha, 5, 1024).collectList().block(Duration.ofSeconds(5));
+    }
+
+    private List<String> types() {
+        return collect(SHA).stream().map(ReadingEvent::type).toList();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"draft,public", "deleted,public", "published,private", "published,followers", "published,school"})
+    void bothEndpointsRejectIneligibleSourcesEvenIfOldVectorsExist(String status, String visibility) {
+        when(posts.findSourceById(17L, false)).thenReturn(source(status, visibility, 4));
+        assertEquals(List.of("progress", "error"), types());
+        assertTrue(service.streamAnswerFlux(17, "问题", 5, 512).single().block().contains("刷新"));
+        verifyNoInteractions(chat, reader, index, vectors);
+    }
+
+    @Test
+    void stalePageAndRevocationDuringDownloadPreventModelRequest() {
+        allow();
+        assertEquals("error", collect("0".repeat(64)).getLast().type());
+        when(posts.findSourceById(17L, true)).thenReturn(article, source("deleted", "public", 2));
+        assertEquals(List.of("progress", "error"), types());
+        verifyNoInteractions(chat, index, vectors);
+    }
+
+    @Test
+    void publishingSameBodyAgainDuringGenerationInvalidatesPreviousClaims() {
+        allow();
+        when(posts.findSourceById(17L, true)).thenReturn(article, article, article, source("published", "public", 3));
+        generate(Flux.just(FIRST + "\n" + SECOND));
+        var events = collect(SHA);
+        assertEquals(List.of("progress", "claim", "error"), events.stream().map(ReadingEvent::type).toList());
+        assertEquals("建议乙", events.get(1).text());
+        assertTrue(events.getLast().text().contains("刷新"));
+    }
+
+    @Test
+    void withdrawingAfterLastClaimCannotEndWithDone() {
+        allow();
+        when(posts.findSourceById(17L, true)).thenReturn(article, article, article, source("published", "private", 2));
+        generate(Flux.just(FIRST));
+        assertEquals(List.of("progress", "claim", "error"), types());
+    }
+
+    @Test
+    void shortArticleReassemblesDeltasAndRejectsUnverifiableQuotesAndDuplicateClaims() {
+        allow();
+        generate(Flux.just("不可信内容\n" + FIRST.replace("2,", "1,") + "\n" + FIRST.replace("五次", "三次")
+                + "\n" + FIRST.substring(0, 10), FIRST.substring(10) + "\r\n" + FIRST + "\n" + SECOND));
+        var events = collect(SHA);
+        assertEquals(List.of("progress", "claim", "claim", "done"), events.stream().map(ReadingEvent::type).toList());
+        assertEquals(new ReadingEvent("claim", "建议乙", "乙五次都赶得上。", 4, 4), events.get(1));
+        assertEquals(3, events.get(2).line());
+        verifyNoInteractions(index, vectors);
+    }
+
+    @Test
+    void numberedBlocksDisambiguateParagraphsButNotRepeatedTextInsideOneBlock() {
+        var passage = new ReadingPassage(7, "同一句话\n同一句话\n**后文**");
+        assertNull(passage.cite("重复", "同一句话"));
+        assertEquals(new ReadingEvent("claim", "跨行", "同一句话\n**后文**", 8, 9),
+                passage.cite("跨行", "同一句话\r\n**后文**"));
+        assertNull(ReadingPassage.locate("重复段落\n\n重复段落", "重复段落"));
+    }
+
+    @Test
+    void noVerifiedLongArticleMatchesMeansNoGeneration() {
+        allow();
+        String body = "填充".repeat(4300) + "\n\n真实句子";
+        when(reader.read("url", SHA)).thenReturn(body);
+        when(vectors.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(
+                new Document("伪造句子", Map.of("postId", "17", "contentSha256", SHA)),
+                new Document("真实句子", Map.of("postId", "17", "contentSha256", "old")),
+                new Document("真实句子", Map.of("postId", "18", "contentSha256", SHA))));
+        var events = collect(ArticleBodyReader.sha256(body.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(List.of("progress", "insufficient", "done"), events.stream().map(ReadingEvent::type).toList());
+        verifyNoInteractions(chat);
+    }
+
+    @Test
+    void declineIsDifferentFromBadOutputAndProviderErrorsRemainPrivate() {
+        allow();
+        generate(Flux.just("{\"insufficient\":true}"));
+        assertEquals(List.of("progress", "insufficient", "done"), types());
+        generate(Flux.just(FIRST.replace("五次", "三次")));
+        assertEquals(List.of("progress", "error"), types());
+        generate(Flux.error(new RuntimeException("provider detail")));
+        var error = collect(SHA).getLast();
+        assertEquals("error", error.type());
+        assertFalse(error.text().contains("provider detail"));
+    }
+
+    @Test
+    void cancellingReleasesTheThreeRequestBudget() {
+        allow();
+        generate(Flux.never());
+        var flux = service.answer(17, "问题", SHA, 5, 512);
+        var a = flux.subscribe();
+        var b = flux.subscribe();
+        var c = flux.subscribe();
+        try {
+            assertEquals("error", flux.blockFirst().type());
+            b.dispose();
+            assertEquals("progress", flux.blockFirst().type());
+        } finally {
+            a.dispose();
+            c.dispose();
+        }
+    }
+
+    @Test
+    void invalidParametersAndDisabledGenerationCostNothing() {
+        assertThrows(BusinessException.class, () -> service.answer(17, " ", SHA, 5, 512));
+        assertThrows(BusinessException.class, () -> service.streamAnswerFlux(17, null, 5, 512));
+        assertThrows(BusinessException.class, () -> service.answer(17, "问".repeat(401), SHA, 5, 512));
+        assertThrows(BusinessException.class, () -> service.answer(17, "问题", SHA, 9, 512));
+        assertThrows(BusinessException.class, () -> service.answer(17, "问题", SHA, 5, 2049));
+        ReflectionTestUtils.setField(service, "enabled", false);
+        assertEquals(List.of("error"), types());
+        verifyNoInteractions(posts, reader, index, vectors, chat);
+    }
+}
