@@ -89,12 +89,16 @@ def shingles(text):
     return sample
 
 
-def deduplicate(candidates):
+def deduplicate(candidates, additions=()):
     seen, ids, urls = set(), set(), set()
     accepted, signatures, postings = [], [], defaultdict(list)
     skipped = Counter()
     # Prefer fuller coverage when an excerpt also occurs as an independent page.
-    for r in sorted(candidates, key=lambda row: (-row["units"], row["id"])):
+    # Existing reference documents win over later near-duplicates, regardless of length.
+    def ordered(items):
+        return sorted(items, key=lambda row: (-row["units"], row["id"]))
+
+    for r in ordered(candidates) + ordered(additions):
         canonical = re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", r["body"]).casefold())
         key = digest(canonical)
         if r["id"] in ids or key in seen or r["url"] in urls:
@@ -161,23 +165,28 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, default=HOME)
     home = parser.parse_args().home
-    candidates, rejected = [], Counter()
-    for part in INPUTS:
-        path = home / "input" / (part + ".jsonl")
-        if part == "mdn" and not path.exists():
-            continue
-        with path.open(encoding="utf-8") as handle:
-            for line in handle:
-                r = json.loads(line)
-                r["group"] = part
-                clean(r)
-                reason = reject(r)
-                if reason:
-                    rejected[reason] += 1
-                    continue
-                candidates.append(r)
-    rows, duplicates = deduplicate(candidates)
-    choose(rows)
+    candidates, additions, rejected = [], [], Counter()
+    for prefix, group in (("", candidates), ("extra_", additions)):
+        for part in INPUTS:
+            path = home / "input" / (prefix + part + ".jsonl")
+            if (prefix or part == "mdn") and not path.exists():
+                continue
+            with path.open(encoding="utf-8") as handle:
+                for line in handle:
+                    r = json.loads(line)
+                    r["group"] = part
+                    clean(r)
+                    reason = reject(r)
+                    if reason:
+                        rejected[reason] += 1
+                        continue
+                    group.append(r)
+    rows, duplicates = deduplicate(candidates, additions)
+    baseline = {r["id"] for r in candidates}
+    choose([r for r in rows if r["id"] in baseline])
+    for r in rows:
+        if r["id"] not in baseline:
+            r["core"] = False
     rows.sort(key=lambda r: (not r["core"], digest("order:" + r["id"])))
     core = [r for r in rows if r["core"]]
     report = {"all": stats(rows), "core": stats(core), "excluded": rejected,

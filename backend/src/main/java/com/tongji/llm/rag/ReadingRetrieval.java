@@ -20,24 +20,7 @@ final class ReadingRetrieval {
 
     static List<ReadingPassage> windows(String body) {
         var result = new ArrayList<ReadingPassage>();
-        for (ReadingPassage passage : ReadingPassage.split(body)) {
-            String text = passage.text();
-            int line = passage.line();
-            for (int start = 0; start < text.length();) {
-                int end = Math.min(text.length(), start + WINDOW);
-                if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
-                String piece = text.substring(start, end);
-                if (!piece.isBlank()) result.add(new ReadingPassage(line, piece));
-                int next = end;
-                if (end < text.length()) {
-                    // Keep terms spanning a hard window boundary when the vector store is offline.
-                    next -= 80;
-                    if (Character.isLowSurrogate(text.charAt(next))) next--;
-                }
-                for (int i = start; i < next; i++) if (text.charAt(i) == '\n') line++;
-                start = next;
-            }
-        }
+        ReadingPassage.windows(body, WINDOW, (offset, passage) -> result.add(passage));
         return result;
     }
 

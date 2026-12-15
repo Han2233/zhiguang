@@ -59,21 +59,21 @@ class CommunityLibrary {
                 if (ids.isEmpty()) return Mono.just(new Selection(List.of(), false));
                 // A stale search hit must never expose a private, draft, or deleted row.
                 var eligible = posts.assistantSources(ids, revisions.supportsSourceRevision());
-                return rank(question, eligible, eligible.size() != ids.size());
+                return rank(question, eligible, eligible.size() != ids.size(), ids);
             }
             // A failed ES request can still use the bounded legacy pool.
             List<CommunitySource> pool = current(null);
-            return rank(question, pool.subList(0, Math.min(pool.size(), POOL_LIMIT)), pool.size() > POOL_LIMIT);
+            return rank(question, pool.subList(0, Math.min(pool.size(), POOL_LIMIT)), pool.size() > POOL_LIMIT, List.of());
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    private Mono<Selection> rank(String question, List<CommunitySource> candidates, boolean partial) {
+    private Mono<Selection> rank(String question, List<CommunitySource> candidates, boolean partial, List<Long> recallOrder) {
         return Flux.fromIterable(candidates)
                 .flatMap(row -> Mono.fromCallable(() -> candidate(row, question))
                         .subscribeOn(Schedulers.boundedElastic()), 4, 1)
                 .collectList()
                 .map(entries -> {
-                    var ranked = CommunityRanker.candidates(question, entries);
+                    var ranked = CommunityRanker.candidates(question, entries, recallOrder);
                     var byId = candidates.stream().collect(Collectors.toMap(CommunitySource::id, Function.identity()));
                     return new Selection(ranked.stream().map(byId::get).toList(), partial || entries.size() < candidates.size());
                 });

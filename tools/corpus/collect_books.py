@@ -85,7 +85,7 @@ def request_batch(titles, cache, cached_only):
             time.sleep(3 * (attempt + 1))
 
 
-def articles(cache, cached_only):
+def articles(cache, cached_only, minimum=8000):
     seen = set()
     for category, topics in TOPICS.items():
         titles = topics.split()
@@ -100,12 +100,12 @@ def articles(cache, cached_only):
                     continue
                 revision = revisions[0]
                 text = revision["slots"]["main"].get("content", "")
-                if len(text) < 8000 or "{{disambig" in text.lower():
+                if len(text) < minimum or "{{disambig" in text.lower():
                     continue
                 body = render(text)
                 body = body.split("\n## 参考文献\n", 1)[0].split("\n## 參考文獻\n", 1)[0].strip()
                 length = len(body.encode("utf-16-le")) // 2
-                if length <= 8000:
+                if length <= minimum:
                     continue
                 page_id, revision_id = page["pageid"], revision["revid"]
                 seen.add(page_id)
@@ -135,7 +135,7 @@ def articles(cache, cached_only):
                 }
 
 
-def wikibooks_articles(dump):
+def wikibooks_articles(dump, extra_category=None, minimum=8000):
     """Use curated full chapters from the official zh Wikibooks XML dump."""
     learner_chapters = {
         "學習", "記憶", "語言與思考", "語言與思考/思考", "語言與思考/語言",
@@ -156,11 +156,13 @@ def wikibooks_articles(dump):
                 continue
             title = page.findtext("{*}title", "")
             is_cognitive = title.startswith("超普通心理学/") and title.split("/", 1)[1] in learner_chapters
-            if page.findtext("{*}ns") == "0" and (is_cognitive or allowed_language.match(title)):
+            category = (extra_category(title) if extra_category else
+                        "认知与学习" if is_cognitive else "语言文化" if allowed_language.match(title) else None)
+            if page.findtext("{*}ns") == "0" and category and page.find("{*}redirect") is None:
                 raw = page.findtext("{*}revision/{*}text", "")
-                if len(raw) > 8000:
+                if len(raw) > minimum:
                     body = render(raw)
-                    if len(body.encode("utf-16-le")) // 2 > 8000:
+                    if len(body.encode("utf-16-le")) // 2 > minimum:
                         page_id, revision_id = page.findtext("{*}id"), page.findtext("{*}revision/{*}id")
                         url = f"https://zh.wikibooks.org/wiki/{quote(title.replace(' ', '_'), safe='/')}"
                         yield {
@@ -172,7 +174,7 @@ def wikibooks_articles(dump):
                             "author": "中文维基教科书贡献者",
                             "license": "CC BY-SA 4.0",
                             "license_url": LICENSE_URL,
-                            "category": "认知与学习" if is_cognitive else "语言文化",
+                            "category": category,
                             "kind": "开放教材章节",
                             "date": page.findtext("{*}revision/{*}timestamp", ""),
                             "version": revision_id,

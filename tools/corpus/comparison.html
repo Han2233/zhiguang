@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';base-uri 'none'">
+<title>知光 · 检索升级对照</title>
+<style>
+:root{font:15px/1.65 system-ui,"PingFang SC",sans-serif;color:#232220;background:#f8f7f5;--accent:#c73f17;--grey:#716e68;--rule:#e8e4df}
+*{box-sizing:border-box}body{max-width:900px;margin:auto;padding:0 22px 32px}h1,h2,h3,p{margin:0}h1{font-size:clamp(23px,4vw,31px);line-height:1.4;letter-spacing:-.7px;margin:22px 0 5px}h2{font-size:17px}h3{font-size:16px;line-height:1.65;margin:16px 0 9px}
+header,.row,.labels,.tabs{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+header{padding:18px 0;border-bottom:1px solid var(--rule)}header b{font-size:17px}i{font-style:normal;color:var(--accent);font-size:22px} a{color:var(--accent);text-decoration:none;font-size:13px}a:hover{text-decoration:underline}
+small,p,details{font-size:13px;color:var(--grey)}section{border:1px solid var(--rule);background:white;border-radius:16px;padding:18px 24px;margin:17px 0;box-shadow:0 2px 4px #24190d03}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;text-align:right;font-size:15px}th,td{padding:11px 8px;font-weight:500;border-bottom:1px solid #efede9}th{font-size:13px;color:var(--grey);padding-top:0}th:first-child,td:first-child{text-align:left;padding-left:0}th:last-child,td:last-child{padding-right:0}td:last-child{color:#287450;font-weight:650}tr:last-child td{border:0}th:nth-child(4),td:nth-child(4){color:var(--accent);font-weight:700}td b{font-weight:580}td span{font-size:12px;color:#837c75;font-weight:400;display:block}td em{font-style:normal;font-size:12px}
+.tabs{background:#f6f4f1;border-radius:10px;padding:3px;gap:2px;justify-content:start}button{font:inherit;font-size:13px;cursor:pointer;color:#615b55;background:transparent;border:1px solid transparent;border-radius:8px;padding:4px 10px}button[aria-pressed=true]{color:var(--accent);background:white;border-color:#eee8e1;box-shadow:0 1px 3px #24190d0b}
+blockquote{margin:10px 0 13px;background:#fcf6f1;border-left:3px solid #db5c2a;padding:12px 17px;font-size:15px;border-radius:0 9px 9px 0}blockquote small{display:block;margin-bottom:3px}#timeline{display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:13px;color:#746f68}#timeline span:last-child{font-weight:650;color:var(--accent)}summary{cursor:pointer}details p{margin-top:6px}details{padding:0 4px}strong{color:var(--accent);font-weight:650}
+@media(max-width:600px){body{padding:0 12px 24px}section{padding:14px 12px}td,th{padding:8px 3px;font-size:13px}th,td span,td em{font-size:11px}td:first-child{width:27%}#timeline{gap:6px;font-size:12px}.tabs button{padding:4px 7px}.row small{font-size:12px}.row{gap:8px}}
+</style>
+<header><b><i>✦</i> 知光　<span style="font-weight:500">检索实验</span></b><a href="preview.html" id="library">查看文章库 ↗</a></header>
+<main>
+<h1 id="headline"></h1>
+<p id="intro"></p>
+<section>
+<table><thead><tr><th>离线任务</th><th>最初版</th><th>上轮</th><th>本轮</th><th>比上轮</th></tr></thead><tbody id="scores"></tbody></table>
+</section>
+<section>
+<div class="row"><h2>看看具体问题</h2><div class="tabs" id="tabs"></div></div>
+<div aria-live="polite"><h3 id="question"></h3><div id="timeline"></div>
+<blockquote><small id="title"></small><div id="quote"></div></blockquote>
+<div class="row"><small id="byline"></small><a target="_blank" rel="noopener noreferrer" id="source"></a></div></div>
+</section>
+<details><summary>测试方法和局限</summary>
+<p id="method"></p>
+<p>小标题测试根据 343 篇长文的章节名生成，检查首段开头连续 24 个字符是否进入材料。口语题由独立助手提前拟定，20 篇长文的前、中、后部各 12 题。两组都指定单篇来源，每次最多选 8,000 个 UTF-16 单元、24 段。</p>
+<p>检索命中只说明模型有机会看到证据。未测试线上速度、引用是否支持结论或模型回答质量。原文内容按采集时版本展示，出行信息可能过期。</p>
+</details>
+</main>
+<script>
+const data=__REPORT__;
+const $=id=>document.getElementById(id);
+const versions=['最初版','上轮','本轮'];
+const n=data.series[0][1],gain=data.extra-data.lost;
+$('headline').textContent=n+' 道复测题，多找回 '+gain+' 道的出处';
+$('intro').textContent='和上轮相比，新命中 '+data.extra+' 道，退步 '+data.lost+' 道。下表只统计是否找到材料。';
+$('library').textContent='浏览 '+data.count.toLocaleString('zh-CN')+' 篇文章 ↗';
+$('method').textContent='跨文测试取台达 DRCD 每个条目的第 3 题，调试用第 2 题。混入 '+data.count+' 篇文章，用本地 BM25 模拟全文初筛，再用各版本的 Java 排序器。最初版只看最近 300 篇，上轮扩大到全文索引，本轮把初筛和正文排序结合起来。最初版范围内命中从 '+data.recent.old_recent_300+' 变为 '+data.recent.work_full_24+'，范围外从 0 变为 '+data.old.work_full_24+'。';
+for(const [label,total,values] of data.series){
+  const tr=$('scores').insertRow();
+  tr.insertCell().textContent=label;
+  for (const score of values){
+    const td=tr.insertCell();td.textContent=(100*score/total).toFixed(1)+'%';
+    const span=document.createElement('span');span.textContent=score+' / '+total;td.append(span);
+  }
+  const delta=values[2]-values[1];tr.insertCell().textContent=delta>0?'+'+delta+' 题':delta===0?'持平':delta+' 题';
+}
+function show(i){
+  const q=data.examples[i];
+  [...$('tabs').children].forEach((b,k)=>b.setAttribute('aria-pressed',k===i));
+  $('question').textContent=q.question;
+  $('timeline').replaceChildren();
+  q.status.forEach((v,k)=>{if(k)$('timeline').append('→');const el=document.createElement('span');el.textContent=versions[k]+' · '+v;$('timeline').append(el)});
+  $('title').textContent='《'+q.title+'》'+(q.url.startsWith('preview')?' 原文摘录':'');
+  $('quote').textContent=q.text;
+  $('byline').textContent=q.note;
+  $('source').href=q.url;
+  $('source').textContent=q.url.startsWith('preview')?'在原文中定位 ↗':'查看题库 ↗';
+}
+data.examples.forEach((item,i)=>{const b=document.createElement('button');b.textContent=item.label;b.onclick=()=>show(i);$('tabs').append(b)});
+show(0);
+</script>
+</html>

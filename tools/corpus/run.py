@@ -21,6 +21,8 @@ def main():
     parser.add_argument("--collect", action="store_true", help="Collect if sources aren't cached yet")
     parser.add_argument("--mdn", action="store_true", help="Also request the 36 pilot blobs when collecting")
     parser.add_argument("--cached-wiki", action="store_true", help="Use only cached Wikipedia API and archive responses")
+    parser.add_argument("--expand", action="store_true",
+                        help="Add more wiki chapters, essays and questions to the original input set")
     opts = parser.parse_args()
     if not opts.collect and (opts.mdn or opts.cached_wiki):
         parser.error("--mdn and --cached-wiki are collection options")
@@ -33,6 +35,11 @@ def main():
         run("collect_travel")
         run("collect_qa", *(["--cached-reference"] if opts.cached_wiki else []))
         run("collect_books", *(["--cached-only"] if opts.cached_wiki else []))
+    if opts.expand:
+        run("collect_extra_wiki")
+        run("collect_extra_life")
+        run("collect_extra_qa", *(["--collect"] if opts.collect else []),
+            *(["--cached-reference"] if opts.cached_wiki else []))
     if not (HOME / "input").is_dir():
         parser.error("No cached articles yet. Use --collect on first run.")
     with tempfile.TemporaryDirectory(dir=HOME) as stage:

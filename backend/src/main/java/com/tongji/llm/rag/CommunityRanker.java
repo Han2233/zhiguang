@@ -25,6 +25,7 @@ public final class CommunityRanker {
             "是不是|为什么|怎么办|什么|怎么|如何|哪一[个篇]|哪个|怎样|能否|还是");
     private static final Pattern TERMS = Pattern.compile("[A-Za-z0-9]+|[\\u4E00-\\u9FFF]+");
     private static final Pattern REFERENCE = Pattern.compile("《([^《》\\r\\n]{5,32})》");
+    private static final int RRF_K = 10;
     private static final double K1 = 1.2;
     private static final double B = 0.75;
 
@@ -84,10 +85,30 @@ public final class CommunityRanker {
                 .limit(limit).map(Scored::id).toList();
     }
 
-    /** Do not fill the last slot with an incidental phrase or a common question word. */
     static List<Long> candidates(String question, List<Entry> corpus) {
+        return candidates(question, corpus, List.of());
+    }
+
+    // Reciprocal rank fusion. Only documents independently matched against their
+    // current public text can survive. The SQL fallback has no global ranking.
+    private static List<Long> combine(List<Long> local, List<Long> recallOrder) {
+        if (recallOrder.isEmpty()) return local.stream().limit(3).toList();
+        var scores = new HashMap<Long, Double>();
+        for (int i = 0; i < local.size(); i++) {
+            long id = local.get(i);
+            int global = recallOrder.indexOf(id);
+            if (global >= 0) scores.put(id, 1.0 / (RRF_K + i + 1) + 1.0 / (RRF_K + global + 1));
+        }
+        return local.stream().filter(scores::containsKey)
+                .sorted(Comparator.<Long>comparingDouble(scores::get).reversed()
+                        .thenComparingInt(recallOrder::indexOf))
+                .limit(3).toList();
+    }
+
+    /** Do not fill the last slot with an incidental phrase or a common question word. */
+    static List<Long> candidates(String question, List<Entry> corpus, List<Long> recallOrder) {
         String query = retrievalTopic(question);
-        List<Long> top = rank(query, corpus, 3);
+        List<Long> top = combine(rank(query, corpus, recallOrder.isEmpty() ? 3 : corpus.size()), recallOrder);
         var byId = new HashMap<Long, Entry>();
         for (Entry entry : corpus) byId.put(entry.id(), entry);
         String topic = topic(question).toLowerCase(java.util.Locale.ROOT);

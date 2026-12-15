@@ -39,6 +39,13 @@ class CorpusTest(unittest.TestCase):
         self.assertEqual(len(kept), 2)
         self.assertEqual(skipped, {"near duplicate": 1, "identity or body": 1})
 
+    def test_new_copy_cannot_displace_reference_article(self):
+        original = dict(id="old", url="https://example.org/old", body="甲乙" * 300, units=600)
+        longer = dict(id="new", url="https://example.org/new", body=original["body"] + "。", units=601)
+        kept, skipped = deduplicate([original], [longer])
+        self.assertEqual(kept, [original])
+        self.assertEqual(skipped["identity or body"], 1)
+
     def test_missing_provenance_and_contact(self):
         row = dict(title="示例", source="fixture", body="测试地址 abc@example.org")
         clean(row)

@@ -1,6 +1,6 @@
 # 知光助手 · 带出处的搜索与评论问答
 
-[已采集的 1,274 篇本地语料、核心 500 篇和离线检索](../../tools/corpus/README.md)
+[2,662 篇本地语料与核心 500 篇](../../tools/corpus/README.md) · [三版检索对照](retrieval-comparison.md)
 
 [接下来怎样评测用户体验](user-evaluation.md) · [真人任务卡与 12 个回放场景](evaluation-cards.md) · [已经做过的验证](evaluation.md)
 

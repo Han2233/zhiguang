@@ -170,4 +170,19 @@ class CommunityRankerTest {
 
     private record Fixture(String slug, String title, String metadata, String body) {}
     private record Question(String query, Set<String> expected) {}
+
+    @Test
+    void globalRankingCanRescueVerifiedDocumentsButCannotIntroduceUnrelatedOrUnavailableOnes() {
+        var entries = new ArrayList<CommunityRanker.Entry>();
+        for (long id = 1; id <= 4; id++) entries.add(new CommunityRanker.Entry(id, "机场", "", "接驳巴士"));
+        entries.add(new CommunityRanker.Entry(5, "书单", "", "骑行"));
+        var order = List.of(4L, 1L, 2L, 3L, 5L);
+        assertEquals(List.of(1L, 2L, 3L), CommunityRanker.candidates("机场巴士", entries));
+        var fused = CommunityRanker.candidates("机场巴士", entries, order);
+        assertEquals(3, fused.size());
+        assertTrue(fused.contains(4L));
+        assertEquals(fused, CommunityRanker.candidates("机场巴士", entries.reversed(), order));
+        var stale = CommunityRanker.candidates("机场巴士", entries, List.of(9L, 5L, 3L));
+        assertEquals(List.of(3L), stale);
+    }
 }

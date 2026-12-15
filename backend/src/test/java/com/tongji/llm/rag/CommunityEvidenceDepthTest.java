@@ -105,4 +105,29 @@ class CommunityEvidenceDepthTest {
         assertTrue(checked > 0);
         System.out.printf("Long article overview boundaries and budget verified: %d%n", checked);
     }
+
+    @Test
+    void aBlankLineBetweenHeadingAndExplanationKeepsTheOriginalCitationLocation() {
+        String lead = "入场凭学生证即可打折。";
+        String text = "背景材料。\n\n".repeat(6500) + "### 校园票价\n\n" + lead + "\n\n## 开放时间\n\n周末闭馆。";
+        var result = CommunityEvidence.select(List.of(article(text)), "校园票价");
+        var block = result.blocks().stream().filter(b -> b.passage().text().contains("校园票价")).findFirst().orElseThrow();
+        assertTrue(block.passage().text().contains("校园票价\n\n" + lead));
+        assertFalse(block.passage().text().contains("周末闭馆"));
+        assertEquals(13003, block.citation("有优惠", lead).line());
+        var best = ReadingRetrieval.facts(text, "校园票价", List.of(), 1).getFirst();
+        assertEquals(13003, best.cite("有优惠", lead).line());
+    }
+
+    @Test
+    void headingFollowedByAHardCutCannotLoseUnicodeOrShiftLineNumbers() {
+        String body = "# 标题\n \n" + "🍎".repeat(1200) + "\n\n### 后记\n\n保留原来的行号。";
+        ReadingPassage.windows(body, 800, (offset, passage) -> {
+            assertTrue(body.startsWith(passage.text(), offset));
+            assertEquals(1 + body.substring(0, offset).chars().filter(c -> c == '\n').count(), passage.line());
+            assertTrue(passage.text().length() <= 800);
+            assertFalse(Character.isHighSurrogate(passage.text().charAt(passage.text().length() - 1)));
+            assertFalse(Character.isLowSurrogate(passage.text().charAt(0)));
+        });
+    }
 }

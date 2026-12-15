@@ -83,7 +83,7 @@ function webUrl(value) {
     return null;
   }
 }
-function renderDetail(row) {
+function renderDetail(row, anchor = "") {
   selected = row;
   $("title").textContent = row ? row.title : "没有符合条件的文章";
   $("metadata").textContent = row ? [
@@ -98,6 +98,11 @@ function renderDetail(row) {
       const heading = document.createElement("strong");
       heading.textContent = line.replace(/^#{1,6} +/, "");
       body.append(heading, "\n");
+    } else if (anchor && line.includes(anchor)) {
+      const index = line.indexOf(anchor);
+      const mark = document.createElement("mark");
+      mark.textContent = anchor;
+      body.append(line.slice(0,index), mark, line.slice(index + anchor.length) + "\n");
     } else body.append(line + "\n");
   }
   const url = row && webUrl(row.url);
@@ -164,7 +169,19 @@ $("query").addEventListener("input", () => {
   timer = setTimeout(filter, 160);
 });
 for (const id of ["scope", "kind", "category", "length"]) $(id).addEventListener("change", filter);
-filter();
+function openEvidence() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const doc = data.find(row => row.id === params.get("id"));
+  if (doc) {
+    $("query").value = doc.title;
+    selected = doc;
+    renderDetail(doc, (params.get("quote") ?? "").slice(0,200));
+  }
+  filter();
+  if (doc) requestAnimationFrame(() => ($("body").querySelector("mark") ?? $("title")).scrollIntoView({block:"center"}));
+}
+window.addEventListener("hashchange", openEvidence);
+openEvidence();
 </script>
 </body>
 </html>

@@ -60,44 +60,18 @@ record CommunityEvidence(List<Source> previews, List<Block> blocks) {
         // A general summary receives evidence from across the chapter, including at low lexical scores.
         int bands = summary ? Math.max(1, budget / window / 2) : 0;
         var overview = new PositionedBlock[bands];
-        int line = 1;
-        for (int offset = 0; offset < body.length();) {
-            int end = Math.min(body.length(), offset + window);
-            int paragraphBreak = offset;
-            for (int i = offset; i + 1 < end; i++) {
-                if (body.charAt(i) == '\n' && (body.charAt(i + 1) == '\n' || body.charAt(i + 1) == '#')) {
-                    paragraphBreak = i + 1;
-                    break;
+        ReadingPassage.windows(body, window, (offset, passage) -> {
+            var positioned = new PositionedBlock(offset, new Block(article, passage,
+                    scorer.applyAsDouble(passage.text())));
+            candidates.add(positioned);
+            if (candidates.size() > MAX_BLOCKS_PER_POST) candidates.remove();
+            if (bands > 0) {
+                int band = (int) ((long) offset * bands / body.length());
+                if (overview[band] == null || BEST_FIRST.compare(positioned, overview[band]) < 0) {
+                    overview[band] = positioned;
                 }
             }
-            if (paragraphBreak > offset) end = paragraphBreak;
-            else if (end < body.length()) {
-                int breakAt = end;
-                while (breakAt > offset + window / 2 && body.charAt(breakAt - 1) != '\n') breakAt--;
-                if (breakAt > offset + window / 2) end = breakAt;
-                else if (Character.isHighSurrogate(body.charAt(end - 1))) end--;
-            }
-            String text = body.substring(offset, end);
-            if (!text.isBlank()) {
-                var positioned = new PositionedBlock(offset, new Block(article, new ReadingPassage(line, text),
-                        scorer.applyAsDouble(text)));
-                candidates.add(positioned);
-                if (candidates.size() > MAX_BLOCKS_PER_POST) candidates.remove();
-                if (bands > 0) {
-                    int band = (int) ((long) offset * bands / body.length());
-                    if (overview[band] == null || BEST_FIRST.compare(positioned, overview[band]) < 0) {
-                        overview[band] = positioned;
-                    }
-                }
-            }
-            int advance = text.length();
-            if (advance == window && end < body.length() && text.indexOf('\n') < 0 && window > 160) {
-                advance -= 80;
-                if (Character.isLowSurrogate(body.charAt(offset + advance))) advance--;
-            }
-            line += (int) text.substring(0, advance).chars().filter(c -> c == '\n').count();
-            offset += advance;
-        }
+        });
         if (candidates.isEmpty()) return List.of();
         var selected = new ArrayList<PositionedBlock>();
         int remaining = budget;
