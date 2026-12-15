@@ -1,0 +1,67 @@
+# 知光 · 本地文章测试库
+
+**先打开本机 `.local/corpus/preview.html`，选「问答」或「生活分享」。** 输入「跑步」「五一厦门行」或「早餐」试试。网页自带数据，可断网使用。关闭之后无需常驻服务。正文、索引和下载缓存都在 Git 忽略的目录里，线上社区原来的 50 篇保留。
+
+## 2026-12-15 快照
+
+| 类型 | 核心 500 | 全量 |
+| --- | ---: | ---: |
+| 生活分享 | 128 | 220 |
+| 一问多答或单答讨论 | 114 | 182 |
+| 菜谱 | 90 | 374 |
+| 旅行指南 | 88 | 392 |
+| 文化、自然等百科条目 | 25 | 39 |
+| 开放教材独立章节 | 16 | 16 |
+| 生活指南独立章节 | 10 | 15 |
+| 技术文档 | 29 | 36 |
+| 合计 | 500 | 1,274 |
+
+全库 33 类，约 791 万 UTF-16 单元，最长 178,542。以清洗后的正文计，分界为 1,000、8,000、32,000，边界值归较短一组。核心四档为 160、220、90、30，全库为 424、550、268、32。核心集是全库子集。每篇或每个讨论串只算一条，156 个讨论串至少保留两条回复。102 条为中文维基社区问答，80 条来自中文语言学习社区，部分中英混合。核心优先中文讨论，保留 95 条前者和 19 条后者。
+
+**适用范围。** 这批材料可测长文定位、同主题多篇、口语和意见分歧。三位博客作者和以旅行、烹饪为主的扩展集有明显偏好。没有直接采集小红书或知乎。各来源的观点、时间表和生活建议未逐项核实。文章、章节和问答串也没有人工标注标准答案。后续按[评测计划](../../docs/ai-community/scale-and-rag.md)单独留出主题、作者和系列，防止相似材料跨组。
+
+## 如何复用
+
+从仓库根目录运行。默认使用已有输入，完全离线。Python 3.9+，SQLite 需启用 FTS5。
+
+```sh
+python3 tools/corpus/check.py
+python3 tools/corpus/passages.py --find '半透明或浅灰色' --limit 1
+python3 tools/corpus/run.py
+python3 -m unittest discover -s tools/corpus -v
+```
+
+| `.local/corpus/` 下的文件 | 用法 |
+| --- | --- |
+| `preview.html` | 本地全文搜索，按类型、分类、长度过滤。点击标题查看正文、来源与署名。 |
+| `articles.jsonl`、`core500.jsonl` | 每行一条，带正文、来源 ID、原文链接、版本、署名、许可、分类、长度和清洗后 SHA-256。 |
+| `corpus.sqlite3` | `article` 表保存原文，`passage` 表保存标题路径中的最近标题及片段，`evidence` 是实验用全文索引。 |
+| `cohorts.json` | 同一查询的前 100 篇，分别截取前 5、20、50、100 篇。带文章指纹和首选证据的位置。 |
+| `stats.json` | 统计、过滤计数及本次导出的文件指纹。 |
+| `raw/`、`input/` | 下载缓存和来源适配器输出。只供本地使用，恢复快照无需原始网页缓存。 |
+
+### 在新环境自动采集
+
+```sh
+python3 -m venv .local/corpus/venv
+.local/corpus/venv/bin/python -m pip install -r tools/corpus/requirements.txt
+.local/corpus/venv/bin/python tools/corpus/run.py --collect
+```
+
+首次联网会下载公开仓库、维基转储和问答数据，后续优先读取同版本缓存。可加 `--mdn` 取[历史试验的 36 篇](../../docs/ai-community/scale-pilot/mdn-pilot.csv)，需要 GitHub 公开 API 额度。缓存中已有的 MDN 输入会继续参与。可加 `--cached-wiki` 限定维基百科接口及讨论存档只读缓存。新环境源站的版本、限流和许可变化会影响篇数，遇到限流不要循环重试。缺少足够长文、问答或百篇搜索结果时，整套构建会在替换已验证的输出前终止。保留 `input` 可以固定输入重跑。
+
+### 采集规则
+
+- [个人游记、校园及书影音](https://github.com/guanqr/blog)、[胡拉图](https://github.com/hulatu/hulatu_blog)和[纸鹿](https://github.com/L33Z22L11/blog-v3)采用 CC BY-NC-SA 4.0。固定仓库版本，选生活类原创栏目，排除明确的例外声明和非公开草稿。
+- [中文维基知识问答](https://zh.wikipedia.org/wiki/Wikipedia:知识问答)保留带签名的提问和讨论，剔除站务、明显依赖图片及不完整的问题。[Stack Exchange](https://chinese.stackexchange.com/help/licensing)保留有实质中文内容的问答，按每条帖子的许可和作者记录。未保证收齐每个楼层。
+- [中文维基导游](https://zh.wikivoyage.org/wiki/Wikivoyage:Copyleft)、[维基教科书](https://zh.wikibooks.org/wiki/超普通心理学/學習)及[维基百科](https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use/zh)按版本提取文字，去除脚注、图像、表格及页面模板。保留可解析的章节和修订出处。个别公式及依赖图文的语义可能缺失。
+- [HowToCook](https://github.com/Anduin2017/HowToCook/blob/master/LICENSE)保留食材和步骤。[生活指南](https://github.com/eternity4719/HowToLiveBetter)只选书稿章节。[MDN](https://developer.mozilla.org/zh-CN/docs/MDN/Writing_guidelines/Attrib_copyright_license)核对 Git 和正文指纹后清理页面宏，代码示例另有许可。
+- 统一清洗会过滤无法解析的模板并遮盖部分联系方式，无法保证完全匿名。按 ID、来源 URL、规范化正文和 13 字符滑窗指纹去重。本次剔除 6 条模板残留、1 条损坏文本、2 条疑似近重复。所有材料均按不可信文本处理，仅限本地非商业测试。对外展示、模型调用或再分发前须逐源复核适用范围及各组件署名。
+
+### 分段和验证
+
+每段最多 800 个 UTF-16 单元，同节长段最多重叠 100，记录左闭右开的原文位置。`check.py` 用原文逐段反查，检查从开头到最后一个字符的覆盖，校验预览、核心集、去重、版本和检索快照。该版共 22,581 段。
+
+离线检索按中文单字和英文词分词，匹配连续词序列并按 SQLite FTS5 的 BM25 排名，每篇留一个最高分片段。限定旅行类搜「机场」「巴士」分别命中 169、181 篇，菜谱搜「食用油」「生抽」命中 143、145 篇，个人分享搜「生活」命中 124 篇。命中只表示词序列出现。网页按正文和标题子串过滤，结果数可能不同。这里没有调用模型或接管线上 Elasticsearch。
+
+当前全量 `articles.jsonl` SHA-256 为 `500a7ba0825a983634d89dd776c51b0a7e8fb2bbf1d9b4bae6787ef5f688276e`。

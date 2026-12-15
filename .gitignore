@@ -12,3 +12,7 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+
+# Private, reproducible article corpus and download caches
+/.local/corpus/
+/tools/corpus/__pycache__/
