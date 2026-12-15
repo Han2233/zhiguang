@@ -1,6 +1,6 @@
 # 能否找到该看的原文
 
-[方案首页](README.md) · [工程设计](implementation-plan.md)
+[方案首页](README.md) · [工程设计](implementation-plan.md) · [用户体验评测计划](user-evaluation.md)
 
 ## 伴读和搜索的通用解释
 
@@ -86,7 +86,7 @@
 
 **第 10 题，怎样避免把两组数据当成一组？** [窗口对比](../../tools/demo-community/content/expansion.json#L219)排第 1，[换锅记录](../../tools/demo-community/content/expansion.json#L93)排第 13。前者第 3 段点名后者，顺着篇名才补齐。第 3 题的早餐材料也能间接引到换锅记录，但它解释不了周五为什么多等五分钟。**找到线索后还要判断它能否支持这句话。**
 
-**第 9 题，缺少背景时该问什么？** 三篇 [Java 文章](../../tools/demo-community/content/engineering.json#L3)排第 5、6、3。单独看到「小系统」不能断定语言。若读者从 Java 学习路线进来，保留其明确选择的主题。从空白搜索进来，可以先问「你是在学 Java，还是其他语言？」。不要为了命中指定文章替读者作决定。
+**第 9 题，缺少背景时该问什么？** 三篇 [Java 文章](../../tools/demo-community/content/engineering.json#L3)排第 5、6、3。单独看到「小系统」不能断定语言。若读者已勾选 Java 文章，保留其明确选择的主题。从空白搜索进来，可以先问「你是在学 Java，还是其他语言？」。不要为了命中指定文章替读者作决定。
 
 ## 怎样证明有必要做 Agent
 
