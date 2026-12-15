@@ -32,7 +32,7 @@ class CommunityAnswerTest {
     private final CommunityLibrary library = mock(CommunityLibrary.class);
     private final ChatClient chat = mock(ChatClient.class);
     private final CommunityWriter writer = new CommunityWriter(json, chat);
-    private final CommunityAssistant service = new CommunityAssistant(library, writer, mock(LearningCoach.class));
+    private final CommunityAssistant service = new CommunityAssistant(library, writer);
     private final List<Long> ids = List.of(A, B);
     private final Article a = article(A, "窗口比较", "甲等了14分钟，原因不详。");
     private final Article b = article(B, "排队记录", "换锅那次是18分钟。");

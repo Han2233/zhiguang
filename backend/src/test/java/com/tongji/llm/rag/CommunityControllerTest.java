@@ -32,7 +32,6 @@ class CommunityControllerTest {
     private static final String ANSWERS = "/api/v1/assistant/answers";
     private static final String CHECK = "/api/v1/assistant/check";
     private static final String RESTORE = "/api/v1/assistant/restore";
-    private static final String PLAN = "/api/v1/assistant/learning-plan";
     private static final String SHA = "a".repeat(64);
     private static final String SOURCE = "{\"postId\":\"390160067753807872\",\"version\":\"" + SHA
             + "\",\"contentSha256\":\"" + SHA + "\"}";
@@ -65,24 +64,6 @@ class CommunityControllerTest {
         mvc.perform(post(ANSWERS).contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isBadRequest());
         verifyNoInteractions(service);
-    }
-
-    @Test
-    void validatesTheTrackTimeAndOwnerBeforePlanning() throws Exception {
-        String body = "{\"track\":\"JAVA\",\"advanced\":false,\"days\":2,\"goal\":\"  分支  \"}";
-        for (String invalid : List.of("{}", body.replace("JAVA", "ANY"), body.replace("2", "3"),
-                body.replace("false", "null"), body.replace("分支", "a".repeat(121)))) {
-            mvc.perform(post(PLAN).contentType(MediaType.APPLICATION_JSON).content(invalid))
-                    .andExpect(status().isBadRequest());
-        }
-        verifyNoInteractions(service);
-        when(service.plan(37L, LearningTrack.JAVA, false, 2, "分支"))
-                .thenReturn(Mono.just(new CommunityAssistant.Plan(List.of(), List.of(), ID)))
-                .thenReturn(Mono.error(new CommunityLibrary.SourceChanged()));
-        var request = post(PLAN).contentType(MediaType.APPLICATION_JSON).content(body);
-        mvc.perform(asyncDispatch(mvc.perform(request).andReturn()))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.contextId").value(ID));
-        mvc.perform(asyncDispatch(mvc.perform(request).andReturn())).andExpect(status().isConflict());
     }
 
     @Test

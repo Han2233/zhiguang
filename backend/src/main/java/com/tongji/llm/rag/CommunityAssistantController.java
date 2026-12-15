@@ -5,8 +5,6 @@ import com.tongji.common.exception.BusinessException;
 import com.tongji.common.exception.ErrorCode;
 import com.tongji.llm.rag.CommunityAssistant.SavedSource;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -40,9 +38,6 @@ public class CommunityAssistantController {
                       @Size(min = 1, max = 5) List<@NotBlank @Pattern(regexp = POST_ID) String> postIds,
                       @Pattern(regexp = CONTEXT) String contextId) {}
     public record Check(@NotBlank @Pattern(regexp = CONTEXT) String contextId) {}
-    public record Study(@NotBlank @Pattern(regexp = "JAVA|CSS|BREAKFAST") String track,
-                        @NotNull Boolean advanced, @NotNull @Min(1) @Max(2) Integer days,
-                        @Size(max = 120) String goal) {}
     public record RestoreSource(@NotBlank @Pattern(regexp = POST_ID) String postId,
                                 @NotBlank @Pattern(regexp = SHA256) String version,
                                 @NotBlank @Pattern(regexp = SHA256) String contentSha256) {}
@@ -70,19 +65,6 @@ public class CommunityAssistantController {
     @PostMapping("/check")
     public Map<String, Boolean> check(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody Check request) {
         return Map.of("valid", assistant.valid(owner(jwt), request.contextId()));
-    }
-
-    @PostMapping(value = "/learning-plan", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public Mono<ResponseEntity<CommunityAssistant.Plan>> plan(@AuthenticationPrincipal Jwt jwt,
-                                                             @Valid @RequestBody Study request) {
-        return assistant.plan(owner(jwt), LearningTrack.valueOf(request.track()), request.advanced(),
-                        request.days(), request.goal() == null ? "" : request.goal().strip())
-                .map(ResponseEntity::ok)
-                .defaultIfEmpty(ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build())
-                .onErrorResume(CommunityLibrary.SourceChanged.class, e ->
-                        Mono.just(ResponseEntity.status(HttpStatus.CONFLICT).build()))
-                .onErrorResume(java.util.concurrent.TimeoutException.class, e ->
-                        Mono.just(ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build()));
     }
 
     @PostMapping(value = "/restore", consumes = MediaType.APPLICATION_JSON_VALUE)
