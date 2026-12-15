@@ -79,12 +79,12 @@ def snapshot(db, fingerprint):
     return {"source_sha256": fingerprint, "cutoffs": [5, 20, 50, 100], "queries": items}
 
 
-def create(home):
+def create(home, measure=False):
     articles = home / "articles.jsonl"
     fingerprint = hashlib.sha256(articles.read_bytes()).hexdigest()
     with tempfile.TemporaryDirectory(dir=home) as tmp:
         target = Path(tmp) / "corpus.sqlite3"
-        db = sqlite3.connect(target)
+        db = sqlite3.connect(":memory:" if measure else target)
         db.row_factory = sqlite3.Row
         try:
             db.executescript("""
@@ -112,6 +112,10 @@ def create(home):
             if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ValueError("Index integrity failure")
             snapshots = snapshot(db, fingerprint)
+            if measure:
+                size = db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
+                print(f"{n} documents → {count} passages, estimated index {size} bytes")
+                return size
             (Path(tmp) / "cohorts.json").write_text(json.dumps(snapshots, ensure_ascii=False, indent=2) + "\n",
                                                     encoding="utf-8")
         finally:
@@ -124,6 +128,7 @@ def create(home):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, default=HOME)
+    parser.add_argument("--measure", action="store_true", help="Estimate SQLite size in memory without replacing files")
     parser.add_argument("--find", help="Search for a literal token sequence instead of rebuilding")
     parser.add_argument("--limit", type=int, default=5)
     args = parser.parse_args()
@@ -136,4 +141,4 @@ if __name__ == "__main__":
         finally:
             db.close()
     else:
-        create(args.home)
+        create(args.home, args.measure)

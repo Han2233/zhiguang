@@ -2,7 +2,46 @@
 
 **先打开本机 `.local/corpus/preview.html`，选「问答」或「生活分享」。** 输入「跑步」「五一厦门行」或「早餐」试试。网页自带数据，可断网使用。关闭之后无需常驻服务。正文、索引和下载缓存都在 Git 忽略的目录里，线上社区原来的 50 篇保留。
 
-## 2026-12-16 扩展版
+## 2026-12-16 生活与兴趣扩展
+
+**12,928 篇 · 85 个分类标签 · 71,058 段**。范围选「生活分享、问答和实用指南」可看 2,426 篇，包括 397 篇个人分享、310 条问答、1,345 篇生活指南和 374 篇菜谱。选「本次新增」可看 10,266 篇，列表每次加载 80 条。搜「洗衣机」「卧室」「面试」即可试用。
+
+本次按[小红书的产品介绍](https://apps.apple.com/cn/app/id741292507)和[行业分类](https://e.xiaohongshu.com/numerous)选题，加入美妆穿搭、宠物、家居、亲子、校园职场、数码、汽车、音乐、园艺、运动等。下表按去重后实际入库数统计。未抓取小红书、知乎帖子。类别按主题词或来源标签自动划分，简繁体并存，可能错分。百科占全库约 63%，适合测试同名干扰，不能代表真实社区比例。问答以存档为主，个人分享仍集中在少数博客。
+
+| 本次增收来源 | 篇数 | 内容及使用范围 |
+| --- | ---: | --- |
+| [Taxodium](https://taxodium.ink/)、[羽城](https://flyburg.cc/)、[三峡星河](https://kangaroogao.com/) | 84 | 随笔、旅行、音乐、读书与数码体验，CC BY-NC-SA 4.0 |
+| [中文维基知识问答存档](https://zh.wikipedia.org/wiki/Wikipedia:知识问答/存档) | 13 | 原始讨论，保留提问及回答署名，CC BY-SA 4.0 |
+| [WikiLingua 中文 wikiHow](https://huggingface.co/datasets/esdurmus/wiki_lingua/blob/15cec6a5a843f89e770430cc83e82870969873b5/README.md) | 1,330 | 按方法还原步骤，通常不含导语和媒体，CC BY-NC-SA 3.0 |
+| [全球之聲](https://zht.globalvoices.org/) | 826 | 文化故事，移除外部引文和媒体，部分只有作者 ID，原文链接可查完整署名，CC BY 3.0 |
+| [中文维基百科 20231101.zh](https://huggingface.co/datasets/wikimedia/wikipedia/tree/main/20231101.zh) | 8,013 | 兴趣相关条目，按标题与导语过滤，保留历史链接，CC BY-SA 4.0 |
+
+本地实验保留许可和原文链接，旧 2,662 篇逐条比对未变，核心 500 篇指纹不变。全量共 29,888,458 个 UTF-16 单元，四档分别为 5,592、6,769、526、41 篇。文章文件 SHA-256 为 `93781490a18e173bdbc0bba015ca1d10553a122e35041c14640c6b00296fab92`。
+
+### 扩库复测
+
+复用[检索对照](../../docs/ai-community/retrieval-comparison.md)的 383 道 DRCD 第三题，使用相同 Java 排序器与本地 BM25 初筛。加入 12,928 篇干扰文章后，共有 13,311 个候选来源。原版只看最近 300 篇，命中 294 道。当前全库版从扩库前的 367 道变为 **365 道**，361 道保持命中，6 道转为漏检，4 道新命中。排除 19 道与当前语料有规范化同名标题的题，两轮分别为 349/364 和 347/364。只统计指定来源入选，未测线上 ES、生成准确率或用户满意度。历史对比页仍对应 2,662 篇。
+
+在已编译的原 Git 仓库中用 JDK 21 执行 `python3 tools/corpus/mixed_recall.py --ordinal 3 --output mixed-recall-social-ordinal3.json`。保留旧结果，便于逐题对照。
+
+### 复建与容量
+
+完整快照以本地 ZIP 为准，含正文、核心集、输入、元数据、题集、脚本及恢复说明。预览和索引可离线重建。容量按本地文章库目录和三份文章库备份的实际磁盘占用合计，约 0.99 GB。默认 `run.py` 会暂存一份新导出，重建时另需可用空间。仅估算索引可运行 `python3 tools/corpus/passages.py --measure`，使用内存中的临时数据库。
+
+在已有上一版输入的独立环境中，按需运行以下联网步骤。Python 依赖另装 `lxml`、`pyarrow`。百科六个分片逐个在内存中读取并校验，完整一轮网络下载约 1.72 GB，不保存分片。站点内容会更新，复现实验优先使用备份中的 `input/`。
+
+~~~sh
+python3 tools/corpus/collect_social_blogs.py
+python3 tools/corpus/collect_social_diary.py
+python3 tools/corpus/collect_social_qa.py --collect
+python3 tools/corpus/collect_social_guides.py
+python3 tools/corpus/collect_social_voices.py
+python3 tools/corpus/collect_social_topics.py 0 1 2 3 4 5
+python3 tools/corpus/run.py
+~~~
+
+## 2026-12-16 上一版
+
 
 **2,662 篇，39 类，39,679 段。** [三版检索对照与复测步骤](../../docs/ai-community/retrieval-comparison.md)。本机比较页在 `.local/corpus/comparison.html`，和 `preview.html` 放在同一目录，可以定位示例原句。
 

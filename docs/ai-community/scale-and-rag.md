@@ -1,6 +1,6 @@
 # 长文、一次搜索上百篇，知光该怎么测
 
-[2,662 篇本地语料与核心 500 篇](../../tools/corpus/README.md) · [三版检索对照](retrieval-comparison.md)
+[12,928 篇本地语料与核心 500 篇](../../tools/corpus/README.md) · [2,662 篇时的三版检索对照](retrieval-comparison.md)
 
 ## 2026-12-15 首轮实现与离线验证
 

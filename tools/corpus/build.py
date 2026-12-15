@@ -13,6 +13,8 @@ import zlib
 ROOT = Path(__file__).resolve().parents[2]
 HOME = ROOT / ".local/corpus"
 INPUTS = ("life", "qa", "food", "travel", "books", "guides", "mdn")
+SOCIAL = {"blogs": "life", "diary": "life", "qa": "qa", "guides": "guides", "voices": "features",
+          **{f"topics{i}": "books" for i in range(6)}}
 # Core 500. Redistribute a shortage only WITHIN the same length bucket.
 TARGETS = [
     {"life": 34, "qa": 70, "food": 56},
@@ -89,7 +91,7 @@ def shingles(text):
     return sample
 
 
-def deduplicate(candidates, additions=()):
+def deduplicate(candidates, additions=(), social=()):
     seen, ids, urls = set(), set(), set()
     accepted, signatures, postings = [], [], defaultdict(list)
     skipped = Counter()
@@ -98,7 +100,7 @@ def deduplicate(candidates, additions=()):
     def ordered(items):
         return sorted(items, key=lambda row: (-row["units"], row["id"]))
 
-    for r in ordered(candidates) + ordered(additions):
+    for r in ordered(candidates) + ordered(additions) + ordered(social):
         canonical = re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", r["body"]).casefold())
         key = digest(canonical)
         if r["id"] in ids or key in seen or r["url"] in urls:
@@ -165,23 +167,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, default=HOME)
     home = parser.parse_args().home
-    candidates, additions, rejected = [], [], Counter()
-    for prefix, group in (("", candidates), ("extra_", additions)):
-        for part in INPUTS:
-            path = home / "input" / (prefix + part + ".jsonl")
+    candidates, additions, social, rejected = [], [], [], Counter()
+    legacy = {name: name for name in INPUTS}
+    for prefix, mapping, group in (("", legacy, candidates), ("extra_", legacy, additions), ("social_", SOCIAL, social)):
+        for name, part in mapping.items():
+            path = home / "input" / (prefix + name + ".jsonl")
             if (prefix or part == "mdn") and not path.exists():
                 continue
             with path.open(encoding="utf-8") as handle:
                 for line in handle:
                     r = json.loads(line)
                     r["group"] = part
+                    if group is social:
+                        r["batch"] = "social"
                     clean(r)
                     reason = reject(r)
                     if reason:
                         rejected[reason] += 1
                         continue
                     group.append(r)
-    rows, duplicates = deduplicate(candidates, additions)
+    rows, duplicates = deduplicate(candidates, additions, social)
     baseline = {r["id"] for r in candidates}
     choose([r for r in rows if r["id"] in baseline])
     for r in rows:
@@ -191,6 +196,8 @@ def main():
     core = [r for r in rows if r["core"]]
     report = {"all": stats(rows), "core": stats(core), "excluded": rejected,
               "duplicates": duplicates, "redactions": sum(r["redactions"] for r in rows)}
+    if social:
+        report["social"] = stats([r for r in rows if r.get("batch") == "social"])
     with tempfile.TemporaryDirectory(dir=home) as tmp:
         staging = Path(tmp)
         for filename, records in (("articles.jsonl", rows), ("core500.jsonl", core)):

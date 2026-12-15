@@ -22,6 +22,9 @@ def check(home):
     rows = [json.loads(line) for line in articles.splitlines()]
     core = [r for r in rows if r["core"]]
     require(report["all"] == stats(rows) and report["core"] == stats(core), "Invalid statistics")
+    social = [r for r in rows if r.get("batch") == "social"]
+    if social or "social" in report:
+        require(report.get("social") == stats(social) and all(not r["core"] for r in social), "Invalid new batch")
     require(report["core"]["buckets"] == [160, 220, 90, 30], "Core split changed")
     require(core == [json.loads(line) for line in (home / "core500.jsonl").read_bytes().splitlines()],
             "Core subset mismatch")

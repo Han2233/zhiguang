@@ -25,7 +25,7 @@ input,select,button{font:inherit;color:inherit}input,select{height:40px;border:1
 main{display:grid;grid-template-columns:minmax(240px,320px) minmax(0,1fr);max-width:1280px;margin:auto;padding:20px;gap:20px;align-items:start}
 section,article{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
 article{padding:clamp(16px,4vw,44px)}.results{padding:12px;max-height:72vh;overflow:auto}#count{color:var(--muted);font-size:.85rem;margin:0 0 8px}
-#listing{display:grid;gap:4px}#listing button{text-align:left;cursor:pointer;border:0;background:transparent;padding:8px 10px;border-radius:6px}
+#more{width:100%;margin-top:8px;padding:9px;border:0;border-radius:8px;background:#f7f5f2;color:var(--accent);cursor:pointer}#listing{display:grid;gap:4px}#listing button{text-align:left;cursor:pointer;border:0;background:transparent;padding:8px 10px;border-radius:6px}
 #listing button:hover,#listing button[aria-pressed=true]{background:#f8ece7}#listing button[aria-pressed=true]{box-shadow:inset 3px 0 var(--accent)}
 small{display:block;color:var(--muted);font-size:.8rem}a{color:var(--accent)}.meta{font-size:.9rem;color:var(--muted);margin:0 0 12px}
 details{display:inline-block;margin-left:12px;color:var(--muted);font-size:.87rem}summary{cursor:pointer}[hidden]{display:none!important}#credits{font-size:.85rem;overflow-wrap:anywhere;margin:12px 0}
@@ -38,7 +38,7 @@ pre{font:inherit;line-height:1.85;white-space:pre-wrap;overflow-wrap:anywhere;ma
 <h1>知光 · 测试文章库</h1>
 <div class="filters">
 <label class="search">搜文章<input id="query" type="search" placeholder="输入标题或正文关键词"></label>
-<label>范围<select id="scope"><option value="all">全部</option><option value="core">核心 500</option></select></label>
+<label>范围<select id="scope"><option value="all">全部</option><option value="everyday">生活分享、问答和实用指南</option><option value="social">本次新增</option><option value="core">核心 500</option></select></label>
 <label>类型<select id="kind"><option value="">全部类型</option></select></label>
 <label>分类<select id="category"><option value="">全部分类</option></select></label>
 <label>长度<select id="length"><option value="">全部长度</option><option value="0">≤1,000</option><option value="1">1,001–8,000</option><option value="2">8,001–32,000</option><option value="3">＞32,000</option></select></label>
@@ -47,7 +47,7 @@ pre{font:inherit;line-height:1.85;white-space:pre-wrap;overflow-wrap:anywhere;ma
 <main>
 <section class="results" aria-label="搜索结果">
 <p id="count" role="status"></p>
-<div id="listing"></div>
+<div id="listing"></div><button type="button" id="more" hidden></button>
 </section>
 <article aria-label="正文">
 <h2 id="title" tabindex="-1"></h2>
@@ -61,14 +61,22 @@ pre{font:inherit;line-height:1.85;white-space:pre-wrap;overflow-wrap:anywhere;ma
 <script>
 const $ = (id) => document.getElementById(id);
 const data = JSON.parse($("dataset").textContent);
+$("dataset").remove();
 const fmt = new Intl.NumberFormat("zh-CN");
 let selected = null;
 let timer;
 const length = (row) => Number.isInteger(row.units) ? row.units : String(row.body || "").length;
 const bucket = (n) => n <= 1000 ? 0 : n <= 8000 ? 1 : n <= 32000 ? 2 : 3;
-const rows = data.map((row) => ({
-  row, search: [row.title, row.body].join(" ").normalize("NFKC").toLowerCase(),
-}));
+const everyday = new Set(["生活分享", "生活指南", "问答", "菜谱分享"]);
+const searchable = new WeakMap();
+function matchesTerms(row, terms) {
+  if (!terms.length) return true;
+  if (!searchable.has(row)) searchable.set(row, (row.title + " " + row.body).normalize("NFKC").toLowerCase());
+  return terms.every(term => searchable.get(row).includes(term));
+}
+let matches = [];
+let shown = 0;
+const pageSize = 80;
 for (const kind of [...new Set(data.map(row => row.kind).filter(Boolean))].sort((a,b) => a.localeCompare(b,"zh-CN"))) {
   $("kind").add(new Option(kind,kind));
 }
@@ -87,7 +95,7 @@ function renderDetail(row, anchor = "") {
   selected = row;
   $("title").textContent = row ? row.title : "没有符合条件的文章";
   $("metadata").textContent = row ? [
-    row.category, row.kind, fmt.format(length(row)) + " 字符", row.author, row.license, row.date,
+    row.category, row.kind, fmt.format(length(row)) + " 字符", row.author, row.license, row.date ?? row.published,
   ].filter(Boolean).join(" · ") : "";
   const body = $("body");
   body.replaceChildren();
@@ -111,7 +119,8 @@ function renderDetail(row, anchor = "") {
   else $("original").removeAttribute("href");
   const credits = $("credits");
   credits.replaceChildren();
-  for (const credit of (row && Array.isArray(row.credits) ? row.credits : [])) {
+  const attribution = row?.credits?.length ? row.credits : row?.license_url ? [row] : [];
+  for (const credit of attribution) {
     if (!credit || typeof credit !== "object") continue;
     const label = [credit.author || credit.username || credit.name || credit.role, credit.license].filter(Boolean).join(" · ");
     const link = webUrl(credit.url || credit.link);
@@ -127,6 +136,16 @@ function renderDetail(row, anchor = "") {
     } else {
       item.textContent = label;
     }
+    const license = webUrl(credit.license_url || row.license_url);
+    if (license && license !== link) {
+      const terms = document.createElement("a");
+      terms.textContent = "许可原文";
+      terms.href = license;
+      terms.target = "_blank";
+      terms.rel = "noopener noreferrer";
+      item.append(" · ", terms);
+    }
+    if (credit.changes) item.append("　", credit.changes);
     credits.append(item);
   }
   $("byline").hidden = !credits.children.length;
@@ -137,16 +156,25 @@ function filter() {
   const category = $("category").value;
   const kind = $("kind").value;
   const lengthBucket = $("length").value;
-  const core = $("scope").value === "core";
-  const matches = rows.filter(({row, search}) =>
-    (!core || row.core === true) && (!category || row.category === category) && (!kind || row.kind === kind)
+  const scope = $("scope").value;
+  matches = data.filter(row =>
+    (scope !== "core" || row.core) && (scope !== "social" || row.batch === "social")
+    && (scope !== "everyday" || everyday.has(row.kind))
+    && (!category || row.category === category) && (!kind || row.kind === kind)
     && (lengthBucket === "" || bucket(length(row)) === Number(lengthBucket))
-    && terms.every((term) => search.includes(term)));
+    && matchesTerms(row, terms));
   $("count").textContent = fmt.format(matches.length) + " 篇 / " + fmt.format(data.length) + " 篇";
-  if (!matches.some(({row}) => row === selected)) renderDetail(matches[0]?.row ?? null);
-  const output = document.createDocumentFragment();
+  if (!matches.includes(selected)) renderDetail(matches[0] ?? null);
+  const index = matches.indexOf(selected);
+  if (index >= pageSize) matches.unshift(...matches.splice(index, 1));
+  $("listing").replaceChildren();
   document.querySelector(".results").scrollTop = 0;
-  for (const {row} of matches) {
+  shown = 0;
+  showMore();
+}
+function showMore() {
+  const output = document.createDocumentFragment();
+  for (const row of matches.slice(shown, shown + pageSize)) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = row.title;
@@ -162,8 +190,12 @@ function filter() {
     });
     output.append(button);
   }
-  $("listing").replaceChildren(output);
+  shown += output.childElementCount;
+  $("listing").append(output);
+  $("more").hidden = shown >= matches.length;
+  $("more").textContent = "再看 " + Math.min(pageSize, matches.length - shown) + " 篇";
 }
+$("more").addEventListener("click", showMore);
 $("query").addEventListener("input", () => {
   clearTimeout(timer);
   timer = setTimeout(filter, 160);
@@ -171,8 +203,12 @@ $("query").addEventListener("input", () => {
 for (const id of ["scope", "kind", "category", "length"]) $(id).addEventListener("change", filter);
 function openEvidence() {
   const params = new URLSearchParams(location.hash.slice(1));
+  for (const id of ["scope", "kind", "category", "length"]) $(id).selectedIndex = 0;
+  $("scope").value = params.get("scope") || "all";
+  $("query").value = "";
   const doc = data.find(row => row.id === params.get("id"));
   if (doc) {
+    $("scope").value = "all";
     $("query").value = doc.title;
     selected = doc;
     renderDetail(doc, (params.get("quote") ?? "").slice(0,200));
