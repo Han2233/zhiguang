@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
+import java.util.function.Supplier;
 
 @Service
 @Slf4j
@@ -25,6 +26,7 @@ import java.util.concurrent.Semaphore;
 class CommunityAssistant {
     private final CommunityLibrary library;
     private final CommunityWriter writer;
+    private final LearningCoach coach;
     private final Semaphore slots = new Semaphore(2);
     private final Set<Long> asking = ConcurrentHashMap.newKeySet();
     private final Cache<String, Context> contexts = Caffeine.newBuilder()
@@ -51,14 +53,35 @@ class CommunityAssistant {
     }
 
     Mono<String> restore(long owner, List<SavedSource> sources, List<String> questions) {
+        return withSlot(owner, () -> restoreSources(owner, sources, questions));
+    }
+
+    private <T> Mono<T> withSlot(long owner, Supplier<Mono<T>> action) {
         return Mono.defer(() -> {
             if (!enabled) return Mono.empty();
-            // Release the shared assistant slot before publishing a new context for immediate follow-up.
+            // Release the shared slot before publishing a context for immediate follow-up.
             return Mono.using(() -> {
                 if (!reserve(owner)) throw new Busy();
                 return owner;
-            }, account -> restoreSources(account, sources, questions), this::release);
+            }, account -> action.get(), this::release);
         });
+    }
+
+    record Plan(List<LearningTrack.Step> steps, List<String> tips, String contextId) {}
+
+    Mono<Plan> plan(long owner, LearningTrack track, boolean advanced, int days, String goal) {
+        return withSlot(owner, () -> Mono.fromCallable(() -> track.select(library.current(null), advanced, days))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(rows -> library.read(rows).flatMap(articles -> {
+                    var steps = track.plan(articles, advanced, days);
+                    library.verify(rows);
+                    // A model may suggest how to practise, never which documents to trust.
+                    Mono<List<String>> advice = generation ? coach.advise(track, advanced, days, goal, steps) : Mono.empty();
+                    return advice.defaultIfEmpty(List.of()).flatMap(tips -> Mono.fromCallable(() -> {
+                        library.verify(rows);
+                        return new Plan(steps, tips, remember(owner, rows, List.of()));
+                    }).subscribeOn(Schedulers.boundedElastic()));
+                })).timeout(Duration.ofSeconds(25)));
     }
 
     private Mono<String> restoreSources(long owner, List<SavedSource> sources, List<String> questions) {
