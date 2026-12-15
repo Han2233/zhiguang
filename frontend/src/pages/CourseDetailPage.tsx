@@ -20,6 +20,7 @@ import { LightMark } from "./AssistantChat";
 import { markSourceLines, sourceTargets } from "./articleSource";
 import { assistantOwner, readOpenCitation } from "./searchAssistantSession";
 import { checkSearchAnswer } from "@/services/searchAssistant";
+import { planCitation } from "./learningPlan";
 
 const CourseDetail = ({ id }: { id?: string }) => {
   const navigate = useNavigate();
@@ -28,8 +29,9 @@ const CourseDetail = ({ id }: { id?: string }) => {
   const owner = assistantOwner(user, tokens?.accessToken);
   const commentSource = commentSourceAnchor(location.hash);
   const snapshot = commentSource ? null : readOpenCitation(owner);
+  const study = commentSource ? null : planCitation(owner, location.state?.studyCitation, id);
   const citation = snapshot && snapshot.source.postId === id && snapshot.citationTicket === location.state?.assistantCitation
-    ? snapshot : null;
+    ? snapshot : study;
   const [detail, setDetail] = useState<KnowpostDetailResponse | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [retryQuestion, setRetryQuestion] = useState("");
@@ -125,7 +127,7 @@ const CourseDetail = ({ id }: { id?: string }) => {
   }, [body, citation, detail?.visible, tokens?.accessToken]);
 
   const returnToAssistant = citation && <button className={styles.searchReturn} type="button"
-    onClick={() => navigate(-1)}>返回问知光 ↑</button>;
+    onClick={() => navigate(-1)}>{study ? "返回学习路线" : "返回问知光"} ↑</button>;
   const returnToComment = commentSource && <CommentSource key={location.hash} anchor={commentSource}
     article={sourceRef} accessToken={tokens?.accessToken} postId={id} content={contentText}
     ready={!!error || (!!detail && !reading)} isPublic={detail?.visible === "public"} />;

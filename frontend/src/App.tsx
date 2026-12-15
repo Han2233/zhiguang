@@ -7,6 +7,7 @@ import HomePage from "./pages/HomePage";
 import SearchPage from "./pages/SearchPage";
 import CreatePage from "./pages/CreatePage";
 import LearningPage from "./pages/LearningPage";
+import { clearOtherPlans } from "./pages/learningPlan";
 import ProfilePage from "./pages/ProfilePage";
 import EditProfilePage from "./pages/EditProfilePage";
 import CourseDetailPage from "./pages/CourseDetailPage";
@@ -16,7 +17,10 @@ import RegisterPage from "./pages/RegisterPage";
 function App() {
   const { user, tokens, isLoading } = useAuth();
   const owner = assistantOwner(user, tokens?.accessToken);
-  useEffect(() => clearAnotherAccount(owner), [owner]);
+  useEffect(() => {
+    clearAnotherAccount(owner);
+    clearOtherPlans(owner);
+  }, [owner]);
   useEffect(() => {
     if (!isLoading && owner && tokens?.accessToken) void migrateAccountChats(owner, tokens.accessToken);
   }, [isLoading, owner, tokens?.accessToken]);

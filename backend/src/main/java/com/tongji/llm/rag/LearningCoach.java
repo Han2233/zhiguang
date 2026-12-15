@@ -42,7 +42,8 @@ class LearningCoach {
                                 "day", step.day(), "title", step.title(), "task", step.task(), "check", step.check()
                         )).toList())))
                 .flatMap(prompt -> client.prompt().system(INSTRUCTIONS).user(prompt)
-                        .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(480).build())
+                        // The API counts reasoning toward this limit. Visible text is bounded separately.
+                        .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(1400).build())
                         .stream().content()
                         .reduceWith(StringBuilder::new, (output, token) -> {
                             if (token.length() > MAX_OUTPUT - output.length()) {
@@ -51,7 +52,7 @@ class LearningCoach {
                             return output.append(token);
                         }))
                 .flatMap(output -> Mono.fromCallable(() -> decode(output.toString(), steps.size()))))
-                .timeout(Duration.ofSeconds(10))
+                .timeout(Duration.ofSeconds(15))
                 .onErrorResume(failure -> Mono.empty());
     }
 

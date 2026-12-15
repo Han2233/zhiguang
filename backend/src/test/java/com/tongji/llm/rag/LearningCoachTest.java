@@ -2,11 +2,32 @@ package com.tongji.llm.rag;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.client.ChatClient;
+import reactor.core.publisher.Flux;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 class LearningCoachTest {
     private final LearningCoach coach = new LearningCoach(new ObjectMapper(), null);
+
+    @Test
+    void waitsForTheWholeStreamAndDiscardsTruncatedAdvice() {
+        var client = mock(ChatClient.class);
+        var request = mock(ChatClient.ChatClientRequestSpec.class, RETURNS_SELF);
+        var response = mock(ChatClient.StreamResponseSpec.class);
+        when(client.prompt()).thenReturn(request);
+        when(request.stream()).thenReturn(response);
+        when(response.content()).thenReturn(Flux.just("[\"先列出每次", "借书前后的库存变化。\"]"),
+                Flux.just("[\"先列出每次"), Flux.error(new IllegalStateException("unavailable")));
+        var advice = new LearningCoach(new ObjectMapper(), client).advise(LearningTrack.JAVA, false, 1, "",
+                List.of(new LearningTrack.Step(1, 10, "演练", "手算", "说清库存变化", null)));
+        assertEquals(List.of("先列出每次借书前后的库存变化。"), advice.block());
+        assertNull(advice.block());
+        assertNull(advice.block());
+    }
 
     @Test
     void acceptsPlainTipsInStepOrder() throws Exception {
