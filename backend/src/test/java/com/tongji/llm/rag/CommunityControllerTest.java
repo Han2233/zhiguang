@@ -51,6 +51,10 @@ class CommunityControllerTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
+            "{\"question\":\"q\",\"overviewPostIds\":[\"1\"]}",
+            "{\"question\":\"q\",\"overviewPostIds\":[\"1\",\"1\"]}",
+            "{\"question\":\"q\",\"overviewPostIds\":[\"1\",\"2\"],\"postIds\":[\"1\"]}",
+            "{\"question\":\"q\",\"overviewPostIds\":[\"1\",\"2\"],\"contextId\":\"" + ID + "\"}",
             "{", "{}", "{\"question\":\" \"}",
             "{\"question\":\"q\",\"postIds\":[]}",
             "{\"question\":\"q\",\"postIds\":[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]}",
@@ -174,5 +178,23 @@ class CommunityControllerTest {
                 .andExpect(request().asyncStarted()).andReturn();
         mvc.perform(asyncDispatch(result)).andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.code").value("BUSY"));
+    }
+
+    @Test
+    void explicitOverviewUsesFrozenIdsOnlyAndStopsAtOneHundred() throws Exception {
+        var ids = java.util.stream.LongStream.rangeClosed(1, 100).boxed().toList();
+        var body = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("question", "总结");
+        var scope = body.putArray("overviewPostIds");
+        ids.forEach(id -> scope.add(id.toString()));
+        when(service.overview(37L, "总结", ids, true)).thenReturn(Flux.just(new CommunityAnswer.Done("done", ID)));
+        var request = mvc.perform(post(ANSWERS + "?streamText=true").accept(MediaType.TEXT_EVENT_STREAM)
+                        .contentType(MediaType.APPLICATION_JSON).content(body.toString()))
+                .andExpect(request().asyncStarted()).andReturn();
+        mvc.perform(asyncDispatch(request)).andExpect(status().isOk()).andExpect(content().string(containsString(ID)));
+        scope.add("101");
+        mvc.perform(post(ANSWERS).contentType(MediaType.APPLICATION_JSON).content(body.toString()))
+                .andExpect(status().isBadRequest());
+        verify(service).overview(37L, "总结", ids, true);
+        verifyNoMoreInteractions(service);
     }
 }

@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class CommunityLibraryTest {
+    private final CommunityRecall recall = mock(CommunityRecall.class);
     private static final Duration DEADLINE = Duration.ofSeconds(5);
     private final ArticleBodyReader reader = mock(ArticleBodyReader.class);
     private final PublicFeedRevision revisions = mock(PublicFeedRevision.class);
@@ -42,7 +43,7 @@ class CommunityLibraryTest {
         insert(16, "published", "public", "2026-12-12", "早期文章");
         execute("INSERT INTO know_post_feed_versions VALUES('source:12',3)");
         when(revisions.supportsSourceRevision()).thenReturn(true);
-        library = new CommunityLibrary(mapper, revisions, reader);
+        library = new CommunityLibrary(mapper, revisions, reader, recall);
     }
 
     @AfterEach
@@ -72,6 +73,21 @@ class CommunityLibraryTest {
         assertEquals(3, sample.revision());
         assertEquals(0, bySelection.getFirst().revision());
         verifyNoInteractions(reader);
+    }
+
+    @Test
+    void fullIndexMayFindAnOldArticleAndNeverUsesStalePrivateHits() throws Exception {
+        for (int i = 100; i < 405; i++) insert(i, "published", "public", "2026-12-15", "无关文章");
+        assertFalse(library.current(null).stream().anyMatch(r -> r.id() == 11L));
+        String question = "末班巴士";
+        when(recall.find(question)).thenReturn(java.util.Optional.of(List.of(13L, 11L, 15L, 999L)));
+        when(reader.read("url-11", "sha-11")).thenReturn("行程概述。".repeat(9000) + "末班巴士在十点发车。");
+        var found = library.discover(question).block(DEADLINE);
+        assertNotNull(found);
+        assertEquals(List.of(11L), found.rows().stream().map(CommunitySource::id).toList());
+        assertTrue(found.partial());
+        verify(reader).read("url-11", "sha-11");
+        verifyNoMoreInteractions(reader);
     }
 
     @Test
@@ -213,5 +229,16 @@ class CommunityLibraryTest {
             statement.execute(sqlText);
         }
         sql.clearCache();
+    }
+
+    @Test
+    void healthyMissOrOnlyRevokedHitsDoNotDownloadUnrelatedBodies() {
+        when(recall.find("无关问题")).thenReturn(java.util.Optional.of(List.of()));
+        when(recall.find("撤回文章")).thenReturn(java.util.Optional.of(List.of(13L, 15L)));
+        var miss = library.discover("无关问题").block(DEADLINE);
+        var revoked = library.discover("撤回文章").block(DEADLINE);
+        assertEquals(new CommunityLibrary.Selection(List.of(), false), miss);
+        assertEquals(new CommunityLibrary.Selection(List.of(), true), revoked);
+        verifyNoInteractions(reader);
     }
 }

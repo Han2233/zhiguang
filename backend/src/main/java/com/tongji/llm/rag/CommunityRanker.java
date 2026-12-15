@@ -14,7 +14,15 @@ import java.util.regex.Pattern;
 
 /** BM25 for a bounded corpus of public articles supplied by the caller. */
 public final class CommunityRanker {
-    private static final int MAX_BODY_CHARS = 32_000;
+    private static final Pattern SUMMARY = Pattern.compile("总结|概括|综述|梳理|主旨|概览|主要讲|主要说");
+    private static final Pattern FRAMING = Pattern.compile(
+            "请综合(?:这些|这批|以上)?(?:文章|知文)?|(?:这些|这批|这篇|以上)(?:文章|知文)|"
+                    + "总结|概括|综述|梳理|主旨|概览|主要讲|主要说");
+    // Separate the subject of a summary from its aspects. Keep those aspects for passage ranking.
+    private static final Pattern SUBJECT = Pattern.compile(
+            "(?:总结|概括|梳理|综述)\\s*(?:这\\s*\\d+\\s*篇关于)?(?:[「《“]([^」》”]+)[」》”]|([A-Za-z][A-Za-z0-9.+_-]*)\\s*的)");
+    private static final Pattern QUESTION_WORDS = Pattern.compile(
+            "是不是|为什么|怎么办|什么|怎么|如何|哪一[个篇]|哪个|怎样|能否|还是");
     private static final Pattern TERMS = Pattern.compile("[A-Za-z0-9]+|[\\u4E00-\\u9FFF]+");
     private static final Pattern REFERENCE = Pattern.compile("《([^《》\\r\\n]{5,32})》");
     private static final double K1 = 1.2;
@@ -45,7 +53,7 @@ public final class CommunityRanker {
             };
             int length = forEachTerm(entry.title(), countQueryTerm)
                     + forEachTerm(entry.metadata(), countQueryTerm)
-                    + forEachTerm(bodyPrefix(entry.body()), countQueryTerm);
+                    + forEachTerm(entry.body(), countQueryTerm);
             for (int term = 0; term < frequencies.length; term++) {
                 if (frequencies[term] > 0) documentFrequencies[term]++;
             }
@@ -78,11 +86,11 @@ public final class CommunityRanker {
 
     /** Do not fill the last slot with an incidental phrase or a common question word. */
     static List<Long> candidates(String question, List<Entry> corpus) {
-        List<Long> top = rank(question, corpus, 3);
+        String query = retrievalTopic(question);
+        List<Long> top = rank(query, corpus, 3);
         var byId = new HashMap<Long, Entry>();
         for (Entry entry : corpus) byId.put(entry.id(), entry);
-        String topic = question.toLowerCase(java.util.Locale.ROOT)
-                .replaceAll("是不是|为什么|怎么办|什么|怎么|如何|哪一[个篇]|哪个|怎样|能否|还是", " ");
+        String topic = topic(question).toLowerCase(java.util.Locale.ROOT);
         var terms = new LinkedHashMap<String, Integer>();
         forEachTerm(topic, word -> terms.putIfAbsent(word, topic.indexOf(word)));
         var selected = new ArrayList<Long>();
@@ -95,7 +103,7 @@ public final class CommunityRanker {
                 continue;
             }
             forEachTerm(entry.metadata(), word -> { if (terms.containsKey(word)) matched.add(word); });
-            forEachTerm(bodyPrefix(entry.body()), word -> { if (terms.containsKey(word)) matched.add(word); });
+            forEachTerm(entry.body(), word -> { if (terms.containsKey(word)) matched.add(word); });
             // Adjacent Chinese bigrams share one character. A single three-character phrase
             // is not two independent matches when it is the only overlap in a longer question.
             int firstEnd = Integer.MAX_VALUE;
@@ -122,7 +130,7 @@ public final class CommunityRanker {
         for (Long id : top) {
             Entry source = byId.get(id);
             if (source == null || source.body() == null) continue;
-            Matcher mentions = REFERENCE.matcher(bodyPrefix(source.body()));
+            Matcher mentions = REFERENCE.matcher(source.body());
             while (mentions.find()) {
                 String title = mentions.group(1).strip();
                 if (title.length() < 5) continue;
@@ -146,16 +154,34 @@ public final class CommunityRanker {
 
     /** Prefer passages that cover more query terms, with a mild penalty for longer passages. */
     public static double scorePassage(String query, String passage) {
-        Set<String> uncovered = new HashSet<>();
-        forEachTerm(query, uncovered::add);
-        if (uncovered.isEmpty()) return 0;
-        int before = uncovered.size();
-        int length = forEachTerm(bodyPrefix(passage), uncovered::remove);
-        return (before - uncovered.size()) / (1.0 + 0.15 * Math.log1p(length / 50.0));
+        return passageScorer(query).applyAsDouble(passage);
     }
 
-    private static String bodyPrefix(String text) {
-        return text == null || text.length() <= MAX_BODY_CHARS ? text : text.substring(0, MAX_BODY_CHARS);
+    static String retrievalTopic(String query) {
+        if (!isSummary(query)) return query;
+        var subject = SUBJECT.matcher(query);
+        if (subject.find()) return subject.group(1) == null ? subject.group(2) : subject.group(1);
+        return FRAMING.matcher(query).replaceAll(" ");
+    }
+
+    static String topic(String question) {
+        if (question == null) return "";
+        return QUESTION_WORDS.matcher(retrievalTopic(question)).replaceAll(" ").strip();
+    }
+
+    static boolean isSummary(String question) {
+        return question != null && SUMMARY.matcher(question).find();
+    }
+
+    static java.util.function.ToDoubleFunction<String> passageScorer(String query) {
+        Set<String> terms = new HashSet<>();
+        forEachTerm(isSummary(query) ? FRAMING.matcher(query).replaceAll(" ") : query, terms::add);
+        return passage -> {
+            if (terms.isEmpty()) return 0;
+            var covered = new HashSet<String>();
+            int length = forEachTerm(passage, word -> { if (terms.contains(word)) covered.add(word); });
+            return covered.size() / (1.0 + 0.15 * Math.log1p(length / 50.0));
+        };
     }
 
     private static int forEachTerm(String text, Consumer<String> action) {

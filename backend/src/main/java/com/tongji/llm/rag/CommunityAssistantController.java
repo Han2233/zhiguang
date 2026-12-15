@@ -36,12 +36,13 @@ public class CommunityAssistantController {
 
     public record Ask(@NotBlank @Size(max = 400) String question,
                       @Size(min = 1, max = 5) List<@NotBlank @Pattern(regexp = POST_ID) String> postIds,
-                      @Pattern(regexp = CONTEXT) String contextId) {}
+                      @Pattern(regexp = CONTEXT) String contextId,
+                      @Size(min = 2, max = 100) List<@NotBlank @Pattern(regexp = POST_ID) String> overviewPostIds) {}
     public record Check(@NotBlank @Pattern(regexp = CONTEXT) String contextId) {}
     public record RestoreSource(@NotBlank @Pattern(regexp = POST_ID) String postId,
                                 @NotBlank @Pattern(regexp = SHA256) String version,
                                 @NotBlank @Pattern(regexp = SHA256) String contentSha256) {}
-    public record Restore(@NotNull @Size(max = 5) List<@NotNull @Valid RestoreSource> sources,
+    public record Restore(@NotNull @Size(max = 100) List<@NotNull @Valid RestoreSource> sources,
                           @NotNull @Size(min = 1, max = 8) List<@NotBlank @Size(max = 400) String> questions,
                           Boolean general) {}
 
@@ -50,15 +51,19 @@ public class CommunityAssistantController {
                                         @RequestParam(name = "streamText", defaultValue = "false") boolean streamText) {
         long owner = owner(jwt);
         List<Long> ids = null;
-        if (request.postIds() != null) {
+        boolean overview = request.overviewPostIds() != null;
+        if (overview && request.postIds() != null) throw invalid();
+        var scope = overview ? request.overviewPostIds() : request.postIds();
+        if (scope != null) {
             if (request.contextId() != null) throw invalid();
             try {
-                ids = request.postIds().stream().map(Long::parseLong).distinct().toList();
+                ids = scope.stream().map(Long::parseLong).distinct().toList();
             } catch (NumberFormatException outOfRange) {
                 throw invalid();
             }
-            if (ids.size() != request.postIds().size()) throw invalid();
+            if (ids.size() != scope.size()) throw invalid();
         }
+        if (overview) return assistant.overview(owner, request.question().strip(), ids, streamText);
         return assistant.answer(owner, request.question().strip(), ids, request.contextId(), streamText);
     }
 

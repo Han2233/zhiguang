@@ -115,3 +115,11 @@ test("search without matches can answer and preserve a context for the next ques
     await assert.rejects(read(invalid), /未能核对/);
   }
 });
+
+test("accepts 100 distinct sources and a checked citation from the last article", async () => {
+  const batch = Array.from({ length: 100 }, (_, i) => ({ ...source, postId: String(i + 1) }));
+  const scope = { type: "sources", sources: batch };
+  const endClaim = { ...claim, citations: [{ ...cited, postId: "100" }] };
+  assert.deepEqual(await read([scope, endClaim, done]), [scope, endClaim, done]);
+  await assert.rejects(read([{ ...scope, sources: [...batch, { ...source, postId: "101" }] }, done]), /未能核对/);
+});

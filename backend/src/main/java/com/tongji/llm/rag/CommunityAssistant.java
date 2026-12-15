@@ -73,15 +73,16 @@ class CommunityAssistant {
                     }
                     return rows;
                 }).subscribeOn(Schedulers.boundedElastic())
-                .flatMap(rows -> library.read(rows).flatMap(articles -> Mono.fromCallable(() -> {
-                    for (int i = 0; i < articles.size(); i++) {
-                        if (!articles.get(i).pageSha().equalsIgnoreCase(sources.get(i).contentSha256())) {
-                            throw new SourceChanged();
-                        }
-                    }
-                    library.verify(rows);
-                    return remember(owner, rows, history);
-                }).subscribeOn(Schedulers.boundedElastic())))
+                .flatMap(rows -> Flux.fromIterable(rows).buffer(CommunityOverview.BATCH)
+                        .concatMap(batch -> library.read(batch).flatMapMany(Flux::fromIterable), 1)
+                        .index().doOnNext(item -> {
+                            if (!item.getT2().pageSha().equalsIgnoreCase(
+                                    sources.get(item.getT1().intValue()).contentSha256())) throw new SourceChanged();
+                        }).count().flatMap(count -> Mono.fromCallable(() -> {
+                            if (count != sources.size()) throw new SourceChanged();
+                            library.verify(rows);
+                            return remember(owner, rows, history);
+                        }).subscribeOn(Schedulers.boundedElastic())))
                 .onErrorResume(SourceChanged.class, failure -> Mono.empty());
     }
 
@@ -120,6 +121,15 @@ class CommunityAssistant {
     }
 
     Flux<CommunityAnswer> answer(long owner, String question, List<Long> selection, String contextId, boolean streamText) {
+        return run(owner, question, selection, contextId, streamText, false);
+    }
+
+    Flux<CommunityAnswer> overview(long owner, String question, List<Long> ids, boolean streamText) {
+        return run(owner, question, List.copyOf(ids), null, streamText, true);
+    }
+
+    private Flux<CommunityAnswer> run(long owner, String question, List<Long> selection, String contextId,
+                                       boolean streamText, boolean overview) {
         return Flux.defer(() -> {
             if (!enabled) return Flux.just(new Failure("error", "UNAVAILABLE", "问知光暂时关闭。"));
             var busy = new Failure("error", "BUSY", "请稍后再问。");
@@ -127,7 +137,7 @@ class CommunityAssistant {
             String status = contextId != null ? "正在复核上一轮的原文…" :
                     selection == null ? "正在检索站内公开知文…" : "正在核对选中的知文…";
             return Flux.<CommunityAnswer>just(new Notice("progress", status))
-                    .concatWith(Flux.defer(() -> prepare(owner, question, selection, contextId, streamText))
+                    .concatWith(Flux.defer(() -> prepare(owner, question, selection, contextId, streamText, overview))
                             .subscribeOn(Schedulers.boundedElastic()))
                     .timeout(Duration.ofSeconds(40))
                     .onErrorResume(failure -> {
@@ -144,7 +154,7 @@ class CommunityAssistant {
         });
     }
 
-    private Flux<CommunityAnswer> prepare(long owner, String question, List<Long> ids, String contextId, boolean streamText) {
+    private Flux<CommunityAnswer> prepare(long owner, String question, List<Long> ids, String contextId, boolean streamText, boolean overview) {
         Context prior = contextId == null ? null : resume(owner, contextId);
         Mono<Selection> selection;
         if (prior != null) selection = Mono.just(new Selection(prior.dependencies, false));
@@ -161,7 +171,10 @@ class CommunityAssistant {
                 String message = result.partial() ? "有些文章暂时读不到，能读到的内容里还没找到相关原文。" : "还没找到相关知文，试试换个关键词吧。";
                 return Flux.just(new Notice("insufficient", message), new Done("done", null));
             }
-            String status = result.partial() ? "仅检索了近期可读取的公开知文，正在核对原文…" : "正在核对 " + result.rows().size() + " 篇知文…";
+            if (overview || result.rows().size() > 5) {
+                return summarize(owner, question, history, result.rows(), streamText);
+            }
+            String status = result.partial() ? "部分知文暂时不可读，正在核对可用原文…" : "正在核对 " + result.rows().size() + " 篇知文…";
             return Flux.<CommunityAnswer>just(new Notice("progress", status))
                     .concatWith(library.read(result.rows()).flatMapMany(articles -> {
                         CommunityEvidence evidence = CommunityEvidence.select(articles,
@@ -171,8 +184,35 @@ class CommunityAssistant {
         });
     }
 
+    /** Freeze the SQL snapshot and consume at most four bodies at once, even on a 100-post follow-up. */
+    private Flux<CommunityAnswer> summarize(long owner, String question, List<String> history,
+                                             List<CommunitySource> rows, boolean streamText) {
+        var digests = new ArrayList<CommunityOverview.Digest>(rows.size());
+        // Keep the topic and subsequent constraints, without scoring boilerplate such as the batch size.
+        String query = AssistantDialogue.retrievalQuery(CommunityRanker.retrievalTopic(question),
+                history.stream().map(CommunityRanker::retrievalTopic).toList());
+        return Flux.fromIterable(rows).buffer(CommunityOverview.BATCH)
+                .concatMap(batch -> library.read(batch).map(articles -> {
+                    if (articles.size() != batch.size()) throw new SourceChanged();
+                    for (int i = 0; i < batch.size(); i++) {
+                        if (!articles.get(i).row().equals(batch.get(i))) throw new SourceChanged();
+                        digests.add(CommunityOverview.extract(articles.get(i), query, rows.size()));
+                    }
+                    return (CommunityAnswer) new Notice("progress", "已核对 " + digests.size() + "/" + rows.size() + " 篇");
+                }), 1)
+                .concatWith(Flux.defer(() -> {
+                    if (digests.size() != rows.size()) throw new SourceChanged();
+                    return respond(owner, question, history, rows, CommunityOverview.combine(digests), streamText, true);
+                }).subscribeOn(Schedulers.boundedElastic()));
+    }
+
     private Flux<CommunityAnswer> respond(long owner, String question, List<String> history,
                                           List<CommunitySource> rows, CommunityEvidence evidence, boolean streamText) {
+        return respond(owner, question, history, rows, evidence, streamText, false);
+    }
+
+    private Flux<CommunityAnswer> respond(long owner, String question, List<String> history,
+                                          List<CommunitySource> rows, CommunityEvidence evidence, boolean streamText, boolean overview) {
         if (!rows.isEmpty()) library.verify(rows);
         var sources = new Sources("sources", evidence.previews());
         Flux<CommunityAnswer> claims = Flux.defer(() -> {
@@ -181,14 +221,19 @@ class CommunityAssistant {
             if (rows.isEmpty() && !AssistantDialogue.standaloneQuestion(question)) {
                 return Flux.just(new Notice("insufficient", "这段对话还没有关联知文。可以新开对话，选好文章再问我。"));
             }
+            if (overview) return writer.writeOverview(question, history, evidence, streamText);
             return writer.write(question, history, evidence, streamText);
         });
+        // Verify all input rows immediately before each emission. Group small streaming
+        // updates to avoid running a 100-row SQL query for every individual token.
+        Flux<List<CommunityAnswer>> batches = overview && streamText
+                ? claims.bufferTimeout(12, Duration.ofMillis(80), true)
+                : claims.map(List::of);
         return Flux.<CommunityAnswer>just(sources)
-                .concatWith(claims.concatMap(claim -> Mono.fromCallable(() -> {
-                    // Include every input, even if the model only cited one of them.
+                .concatWith(batches.concatMap(batch -> Mono.fromCallable(() -> {
                     if (!rows.isEmpty()) library.verify(rows);
-                    return claim;
-                }).subscribeOn(Schedulers.boundedElastic()), 1))
+                    return batch;
+                }).subscribeOn(Schedulers.boundedElastic()).flatMapMany(Flux::fromIterable), 1))
                 .concatWith(Mono.fromCallable(() -> {
                     if (!rows.isEmpty()) library.verify(rows);
                     var questions = new ArrayList<>(history);

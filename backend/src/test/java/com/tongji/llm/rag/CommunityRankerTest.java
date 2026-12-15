@@ -61,12 +61,21 @@ class CommunityRankerTest {
     }
 
     @Test
-    void boundsReadWorkAndPassageCoverageDoesNotRewardRepeatingOneTerm() {
+    void ranksDeepEvidenceAndPassageCoverageDoesNotRewardRepeatingOneTerm() {
         var article = new CommunityRanker.Entry(1, "常规", "", "填充".repeat(16_000) + "另一个疑问");
-        assertEquals(List.of(), CommunityRanker.rank("疑问", List.of(article), 5));
+        assertEquals(List.of(1L), CommunityRanker.rank("疑问", List.of(article), 5));
         assertEquals(0.0, CommunityRanker.scorePassage("换锅 18 分钟", "换油十五次"));
         assertTrue(CommunityRanker.scorePassage("换锅 18 分钟", "记录里换锅等了 18 分钟。")
                 > CommunityRanker.scorePassage("换锅 18 分钟", "换锅 ".repeat(100)));
+    }
+
+    @Test
+    void overviewFramingDoesNotDisplaceTheNamedTopic() {
+        var corpus = List.of(
+                new CommunityRanker.Entry(1, "综合这些文章", "", "梳理常见错误处理方式"),
+                new CommunityRanker.Entry(2, "常见错误处理方式", "", "综合这些文章"),
+                new CommunityRanker.Entry(3, "Promise", "", "用于异步操作"));
+        assertEquals(List.of(3L), CommunityRanker.candidates("请综合这些文章，总结 Promise 的用法和常见错误处理方式。", corpus));
     }
 
     @Test

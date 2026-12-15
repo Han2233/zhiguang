@@ -2,9 +2,24 @@
 
 [已采集的 1,274 篇本地语料、核心 500 篇和离线检索](../../tools/corpus/README.md)
 
-**先解决找不到原文和漏掉后半篇，再做整批综述。** 保留现有 Elasticsearch 和模型。第一轮只需离线文件，按需运行。
+## 本轮实现与离线验证
 
-[已跑的两组对照](scale-pilot/README.md)里，放开一个选段限制，长文指定位置从取到 2/6 变成 6/6。允许同一排序器看到全部 383 个来源，多找回 80 题的出处。两项都只测了检索。以下是下一轮计划。
+知光继续使用现有 Elasticsearch 和向量服务。登录后搜索，再点「总结这 N 篇」，范围是当前已加载的 2 至 100 篇公开文章。手选比较仍限 5 篇。生成时逐篇核对正文并挑选原文片段，模型只收到摘录。任何一篇撤回或读取失败都会中止这次总结。[实现细节](implementation-plan.md#已实现的跨文问答)
+
+| 2026-12-15 本地检查 | 结果 |
+| --- | --- |
+| [原先的长文定位题](scale-pilot/README.md) | 同一篇 MDN 原文的 6 个指定位置，改前命中 2 处，本轮命中 6 处。 |
+| [长文概括](../../backend/src/test/java/com/tongji/llm/rag/CommunityEvidenceDepthTest.java) | 300 篇超过 8,000 个 UTF-16 单元的正文都保留了首尾，所选原文最多 8 段，共不超过 8,000 个单元。 |
+| [同主题综述](../../backend/src/test/java/com/tongji/llm/rag/CommunityOverviewTest.java) | 机场、巴士、食用油、生抽、生活，各取 5、20、50、100 篇。20 组逐篇有出处，每组正文摘录不超过 24,000 个单元。另用模拟模型测第 100 篇引用、撤回和取消。 |
+| 旧开发题与工程测试 | 排序器 12 道题中 11 道找齐指定来源。后端 241 项、前端 80 项通过，前端构建通过。语料测试需本机数据，在缺少文件的环境会跳过。 |
+
+以上测了证据选取和接口行为。20 组来自离线固定结果，未测真实 ES 排名、并发时延或模型回答质量。重复正文仅按完全相同的指纹归并。尚未测近似转载及少数观点保留率。
+
+**下一轮接入站点时**，先记录原有 50 篇的查询和首页基线，保留可回退的数据库与索引副本。旧搜索索引需显式启用 `zhiguang.search.reindex-existing=true` 回填一次，核对失败数、文末关键词和原有搜索后关闭。该开关默认为关闭，回填在启动时执行。新的公开正文在 2 MiB 以内可完整索引，获取失败时沿用简介。搜索结果只传元数据和有限高亮。
+
+发布与确认正文后，预建向量的任务会等事务提交，后台最多两个并发，队列满时推迟到长文提问再检查。按文章、指纹和切片版本写入，切片数不足时补建，查询超时或分片失败时使用原文关键词检索。旧向量暂留在 ES，须监测空间并安排历史版本清理。批量导入前先用少量文章验证读取地址、指纹、索引、引用和撤回，再逐批增加到 500 和 1,274 篇。
+
+下面保留场景设计、采集依据和原始基线。
 
 ## 读者真正要办的三件事
 
@@ -39,14 +54,14 @@
 
 ### 1　把普通搜索、问知光和文章伴读分开看
 
-| 当前路径 | 已核对的行为 | 优先试什么 |
+| 改动前的路径 | 旧版行为 | 原计划 |
 | --- | --- | --- |
 | [普通搜索索引](../../backend/src/main/java/com/tongji/search/index/SearchIndexService.java#L139) | 文章正文只写前 4,000 字符。 | 复用 ES，另建全文分段索引。保留原搜索作对照，先校验文末关键词能否找到目标文章。 |
 | [问知光选文章](../../backend/src/main/java/com/tongji/llm/rag/CommunityLibrary.java#L53)与[排序](../../backend/src/main/java/com/tongji/llm/rag/CommunityRanker.java#L80) | 自动从最近 300 篇找，通常取 3 篇，可补 1 篇。[手选](../../backend/src/main/java/com/tongji/llm/rag/CommunityAssistantController.java#L38)最多 5 篇。 | 跨全库检索段落后按文章合并。按人、版本和可见性过滤，记录每一步丢了什么。 |
 | [问知光选段](../../backend/src/main/java/com/tongji/llm/rag/CommunityEvidence.java#L35) | 排序和选段各自只看前 32,000 字符。选段总预算 8,000，每篇最多 24 块。 | 两处一起覆盖全文，先保持输出预算，比较同一问题能否找到更好的段落。 |
 | [单篇伴读](../../backend/src/main/java/com/tongji/llm/rag/RagQueryService.java#L123) | 常规正文问答至 8,000 直接分段，更长走带文章 ID 和版本过滤的向量检索，再回原文匹配。 | 保留事实问答和划词路径。另测全文概括，按章节提取要点再合并，专查结尾反例。 |
 
-每段记文章、版本、章节、次序及原文范围。现有[发布流程](../../backend/src/main/java/com/tongji/knowpost/service/impl/KnowPostServiceImpl.java#L201)可能触发向量费用。[索引更新](../../backend/src/main/java/com/tongji/llm/rag/RagIndexService.java#L84)先删后写，只查一片判断版本，需模拟中途失败。目前未证实线上丢片。试用提交后异步建新版本，分片齐全再切换，事件重放幂等。编辑、删文、转私密时，生成前和展示前复核权限与版本，旧缓存立即失效。
+每段记文章、版本、章节、次序及原文范围。原[发布流程](../../backend/src/main/java/com/tongji/knowpost/service/impl/KnowPostServiceImpl.java#L201)可能触发向量费用。[索引更新](../../backend/src/main/java/com/tongji/llm/rag/RagIndexService.java#L84)旧版会先删除再写入，只查一片判断版本。本轮已模拟中途写入失败，验证不删除旧版且不使用缺片版本。实际部署时还需复核并发编辑与重复事件。编辑、删文、转私密时，生成前和展示前复核权限与版本，旧缓存立即失效。
 
 ### 2　问一个问题和总结整批文章分开验收
 

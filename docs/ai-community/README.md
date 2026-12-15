@@ -4,7 +4,7 @@
 
 [接下来怎样评测用户体验](user-evaluation.md) · [真人任务卡与 12 个回放场景](evaluation-cards.md) · [已经做过的验证](evaluation.md)
 
-[长文、一次搜出上百篇与后端测试方案](scale-and-rag.md) · [36 篇原文和 383 道题的离线对照](scale-pilot/README.md)
+[长文检索和批量总结的实现、测试与部署说明](scale-and-rag.md) · [36 篇原文和 383 道题的离线对照](scale-pilot/README.md)
 
 **2026-12-15，单篇伴读和跨文搜索均可保存对话。** 先在公开文章里点「读这篇」，再登录打开搜索页，试试这两个问题。
 

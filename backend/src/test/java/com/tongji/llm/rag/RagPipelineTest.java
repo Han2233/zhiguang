@@ -109,7 +109,7 @@ class RagPipelineTest {
             String postId = i % 3 == 1 || i == 2 || i == 3 ? "17" : "23";
             String fingerprint = i == 2 ? "0".repeat(64) : hash;
             String text = i == 3 ? "这段话已经从正文中移除。" : lines.get(i + 1);
-            candidates.add(new Document(text, Map.of("postId", postId, "contentSha256", fingerprint)));
+            candidates.add(new Document(text, Map.of("postId", postId, "contentSha256", fingerprint, "ragSchema", RagIndexService.SCHEMA)));
         }
         when(vectors.similaritySearch(any(SearchRequest.class))).thenReturn(candidates);
         var chat = mock(ChatClient.class);
@@ -121,7 +121,9 @@ class RagPipelineTest {
         String first = json.writeValueAsString(Map.of("text", "先核对第一条。", "block", 1, "quote", lines.get(2)));
         String fifth = json.writeValueAsString(Map.of("text", "再核对第五条。", "block", 5, "quote", lines.get(14)));
         when(stream.content()).thenReturn(Flux.just(first + "\n", fifth + "\n"));
-        var query = new RagQueryService(vectors, chat, mock(RagIndexService.class), posts, revisions, reader, json, mock(PrivateCommentSource.class));
+        var index = mock(RagIndexService.class);
+        when(index.ensureCurrentIndex(17L)).thenReturn(true);
+        var query = new RagQueryService(vectors, chat, index, posts, revisions, reader, json, mock(PrivateCommentSource.class));
         var events = query.answer(17, "主题", hash, 5, 1024).collectList().block();
         assertNotNull(events);
         assertEquals(List.of("progress", "claim", "claim", "done"), events.stream().map(ReadingEvent::type).toList());
@@ -132,7 +134,8 @@ class RagPipelineTest {
         verify(vectors).similaritySearch(retrieval.capture());
         assertEquals(20, retrieval.getValue().getTopK());
         var requiredFilter = SearchRequest.builder()
-                .filterExpression("postId == '17' && contentSha256 == '" + hash + "'").build().getFilterExpression();
+                .filterExpression("postId == '17' && contentSha256 == '" + hash + "' && ragSchema == '"
+                        + RagIndexService.SCHEMA + "'").build().getFilterExpression();
         assertEquals(requiredFilter, retrieval.getValue().getFilterExpression());
         var prompt = ArgumentCaptor.forClass(String.class);
         verify(request).user(prompt.capture());

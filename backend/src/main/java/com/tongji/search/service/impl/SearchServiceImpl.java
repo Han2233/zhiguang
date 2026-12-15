@@ -70,6 +70,7 @@ public class SearchServiceImpl implements SearchService {
             resp = es.search(s -> {
                 var b = s.index(INDEX)
                         .size(size)
+                        .source(src -> src.filter(filter -> filter.excludes("body")))
                         // 召回与加权：先构造 bool 查询，再用 function_score 做互动数据加权
                         .query(qb -> qb.functionScore(fs -> fs
                                 .query(qb2 -> qb2.bool(bq -> {
@@ -93,9 +94,9 @@ public class SearchServiceImpl implements SearchService {
                                         .weight(1.0))
                                 .boostMode(FunctionBoostMode.Sum)))
                         // 返回 title/body 高亮片段，后续合并为 snippet
-                        .highlight(h -> h
+                        .highlight(h -> h.maxAnalyzedOffset(100_000)
                                 .fields(new NamedValue<>("title", new HighlightField.Builder().build()))
-                                .fields(new NamedValue<>("body", new HighlightField.Builder().build())))
+                                .fields(new NamedValue<>("body", new HighlightField.Builder().numberOfFragments(2).fragmentSize(150).build())))
                         .sort(sorts);
                 // 游标分页：携带上一次最后命中的 sort 值
                 if (afterValues != null && !afterValues.isEmpty()) {
@@ -172,6 +173,7 @@ public class SearchServiceImpl implements SearchService {
         co.elastic.clients.elasticsearch.core.SearchResponse<Map<String, Object>> resp;
         try {
             resp = es.search(s -> s.index(INDEX)
+                    .source(src -> src.fetch(false))
                     .suggest(sug -> sug.suggesters("title_suggest",
                             sc -> sc.prefix(prefix).completion(c -> c.field("title_suggest").size(size)))),
                     (Class<Map<String, Object>>) (Class<?>) Map.class);

@@ -9,6 +9,13 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.tongji.counter.service.CounterService;
 import com.tongji.knowpost.mapper.KnowPostMapper;
 import com.tongji.knowpost.model.KnowPostDetailRow;
+import com.tongji.knowpost.model.KnowPostFeedRow;
+import co.elastic.clients.elasticsearch.core.CountResponse;
+import org.springframework.http.MediaType;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 import com.tongji.relation.event.RelationEvent;
 import com.tongji.relation.outbox.CanalOutboxConsumer;
 import com.tongji.relation.processor.RelationEventProcessor;
@@ -73,6 +80,58 @@ class KnowPostSearchDeliveryTest {
         ArgumentCaptor<IndexRequest<Map<String, Object>>> request = ArgumentCaptor.forClass(IndexRequest.class);
         verify(es).index(request.capture());
         return request.getValue();
+    }
+
+    @Test
+    void validLongBodyIncludingTheEndIsIndexed() throws Exception {
+        previous(false);
+        var row = post("published", "public");
+        row.setContentUrl("https://fixture.invalid/17.md");
+        String text = "其他中文材料 ".repeat(10_000) + "唯一尾部关键词";
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        row.setContentSha256(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+        when(posts.findDetailById(17L)).thenReturn(row);
+        var http = MockRestServiceServer.bindTo((RestTemplate) ReflectionTestUtils.getField(index, "http")).build();
+        http.expect(requestTo(row.getContentUrl())).andRespond(withSuccess(bytes, MediaType.TEXT_PLAIN));
+        index.syncKnowPost(17L);
+        assertEquals(text, indexed().document().get("body"));
+        http.verify();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2097153,false", "100,true"})
+    void oversizedOrChangedObjectFallsBackToDescription(int byteCount, boolean wrongHash) throws Exception {
+        previous(false);
+        var row = post("published", "public");
+        row.setContentUrl("https://fixture.invalid/17.md");
+        if (wrongHash) row.setContentSha256("a".repeat(64));
+        when(posts.findDetailById(17L)).thenReturn(row);
+        var http = MockRestServiceServer.bindTo((RestTemplate) ReflectionTestUtils.getField(index, "http")).build();
+        http.expect(requestTo(row.getContentUrl()))
+                .andRespond(withSuccess("x".repeat(byteCount), MediaType.TEXT_PLAIN));
+        index.syncKnowPost(17L);
+        assertEquals(row.getDescription(), indexed().document().get("body"));
+        http.verify();
+    }
+
+    @Test
+    void legacyBackfillOnlyVisitsExistingIndexWhenExplicitlyEnabled() throws Exception {
+        when(es.count(any(Function.class))).thenReturn(CountResponse.of(c -> c.count(1)
+                .shards(sh -> sh.total(1).successful(1).failed(0))));
+        index.ensureBackfill();
+        verifyNoInteractions(posts);
+        previous(true);
+        var feed = new KnowPostFeedRow();
+        feed.setId(17L);
+        when(posts.listFeedPublic(500, 0)).thenReturn(List.of(feed));
+        when(posts.listFeedPublic(500, 1)).thenReturn(List.of());
+        when(posts.findDetailById(17L)).thenReturn(post("published", "private"));
+        ReflectionTestUtils.setField(index, "reindexExisting", true);
+        index.ensureBackfill();
+        var request = indexed();
+        assertEquals(Map.of("content_id", 17L, "status", "deleted"), request.document());
+        assertEquals(23L, request.ifSeqNo());
+        assertEquals(2L, request.ifPrimaryTerm());
     }
 
     @Test

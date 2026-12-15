@@ -133,12 +133,7 @@ public class KnowPostServiceImpl implements KnowPostService {
         enqueueSearchUpdate(id, "upsert");
         invalidateCache(id);
 
-        // 触发一次预索引（草稿阶段可能因可见性/状态被跳过）
-        try {
-            ragIndexService.ensureIndexed(id);
-        } catch (Exception e) {
-            log.warn("Pre-index after content confirm failed, post {}: {}", id, e.getMessage());
-        }
+        ragIndexService.preIndexAfterCommit(id);
         feedRevision.advancePost(id, creatorId);
     }
 
@@ -196,12 +191,7 @@ public class KnowPostServiceImpl implements KnowPostService {
         } catch (Exception ignored) {
         }
 
-        // 发布成功后触发一次预索引，减少首次问答冷启动
-        try {
-            ragIndexService.ensureIndexed(id);
-        } catch (Exception e) {
-            log.warn("Pre-index after publish failed, post {}: {}", id, e.getMessage());
-        }
+        ragIndexService.preIndexAfterCommit(id);
         feedRevision.advancePost(id, creatorId);
     }
 

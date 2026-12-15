@@ -111,17 +111,24 @@ public class RagQueryService {
                 ArticleBodyReader.sha256(markdown.getBytes(StandardCharsets.UTF_8)))) throw new SourceChanged();
         String body = ReadingPassage.normalize(markdown);
         var comment = focus instanceof ReadingFocus.Comment target ? currentComment(id, target.id()) : null;
-        boolean independent = focus == null && !body.isBlank()
+        boolean overview = focus == null && CommunityRanker.isSummary(question);
+        boolean independent = !overview && focus == null && !body.isBlank()
                 && AssistantDialogue.independentDefinition(question, history, List.of(body));
+        ReadingRetrieval.Summary summary = overview && body.length() > 8000 ? ReadingRetrieval.summary(body, question) : null;
         List<ReadingPassage> supplied;
         if (focus instanceof ReadingFocus.Selection selection) {
             supplied = selection.passages(body);
             if (supplied.isEmpty()) throw new FocusUnavailable("无法核对这段划选，请重新选择。");
+        } else if (independent) {
+            supplied = List.of();
+        } else if (summary != null) {
+            supplied = summary.passages();
+        } else if (body.length() <= 8000) {
+            supplied = ReadingPassage.split(body);
         } else {
             String query = AssistantDialogue.retrievalQuery(question, history);
             if (comment != null && question.length() <= 24) query = query + " " + comment.body();
-            supplied = independent ? List.of() : body.length() <= 8000
-                    ? ReadingPassage.split(body) : searchContexts(source, body, query, topK);
+            supplied = ReadingRetrieval.facts(body, query, searchContexts(source, body, query, topK), topK);
         }
         if (supplied.isEmpty() && !independent && comment == null) {
             return Flux.just(ReadingEvent.message("insufficient", "暂未找到可核对的原文段落。"));
@@ -149,8 +156,14 @@ public class RagQueryService {
             }
         };
         verify.run();
-        boolean requireSources = AssistantDialogue.needsSource(question);
+        boolean requireSources = overview || AssistantDialogue.needsSource(question);
         String system = AssistantDialogue.instructions(false, !supplied.isEmpty(), requireSources);
+        if (summary != null && summary.partial()) {
+            system += """
+                    只提供了按章节、位置和问题相关性选取的原文片段。围绕读者问的主题给出有依据的要点，
+                    明确说明覆盖范围，保留已出现的例外和结论，不要宣称已阅读全文或涵盖所有细节。
+                    """;
+        }
         if (focus instanceof ReadingFocus.Selection) {
             system += """
                     selectedText 是读者划选的原文，引文仍根据 passages 核验。遇到省略式问题，优先解释这段。
@@ -167,7 +180,7 @@ public class RagQueryService {
         Flux<String> tokens = chatClient.prompt().system(system).user(prompt)
                 .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(maxTokens).build())
                 .stream().content();
-        return new ReadingClaims(json, supplied).decode(ClaimLines.modelFrames(tokens, streamText), streamText, !requireSources)
+        Flux<ReadingEvent> answer = new ReadingClaims(json, supplied).decode(ClaimLines.modelFrames(tokens, streamText), streamText, !requireSources)
                 .concatMap(event -> Mono.fromCallable(() -> {
                     // Separate database reads outside the original transaction while the model streams.
                     verify.run();
@@ -176,6 +189,11 @@ public class RagQueryService {
                 // The last model chunk may arrive well before the stream actually closes.
                 .concatWith(Mono.<ReadingEvent>fromRunnable(verify)
                         .subscribeOn(Schedulers.boundedElastic()));
+        if (summary != null && summary.partial()) {
+            return Flux.just(ReadingEvent.message("progress", "正在根据文章不同位置的关键片段整理要点…"))
+                    .concatWith(answer);
+        }
+        return answer;
     }
 
     private PrivateCommentSource.Text currentComment(long postId, long commentId) {
@@ -199,16 +217,27 @@ public class RagQueryService {
     }
 
     private List<ReadingPassage> searchContexts(KnowPostSource source, String body, String question, int topK) {
-        indexService.ensureIndexed(source.id());
-        checkCurrent(source);
         String postId = source.id().toString();
-        String sha = source.contentSha256();
+        String sha = source.contentSha256().toLowerCase(java.util.Locale.ROOT);
         SearchRequest request = SearchRequest.builder().query(question).topK(Math.max(20, topK * 3))
-                .filterExpression("postId == '" + postId + "' && contentSha256 == '" + sha + "'").build();
+                .filterExpression("postId == '" + postId + "' && contentSha256 == '" + sha
+                        + "' && ragSchema == '" + RagIndexService.SCHEMA + "'").build();
+        List<Document> matches;
+        try {
+            if (!indexService.ensureCurrentIndex(source.id())) return List.of();
+            matches = vectorStore.similaritySearch(request);
+        } catch (RuntimeException unavailable) {
+            log.debug("Vector retrieval unavailable for {} ({})", source.id(),
+                    unavailable.getClass().getSimpleName());
+            return List.of();
+        }
+        checkCurrent(source);
+        if (matches == null) return List.of();
         List<ReadingPassage> out = new ArrayList<>();
-        for (Document doc : vectorStore.similaritySearch(request)) {
+        for (Document doc : matches) {
             if (!postId.equals(String.valueOf(doc.getMetadata().get("postId")))
                     || !sha.equals(doc.getMetadata().get("contentSha256"))
+                    || !RagIndexService.SCHEMA.equals(doc.getMetadata().get("ragSchema"))
                     || doc.getText() == null || doc.getText().length() > 1000) continue;
             ReadingPassage passage = ReadingPassage.locate(body, doc.getText());
             if (passage != null && !out.contains(passage)) out.add(passage);

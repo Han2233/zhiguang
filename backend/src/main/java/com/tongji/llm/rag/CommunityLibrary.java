@@ -18,15 +18,15 @@ import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-/** Bounded lexical retrieval for the small community. Ranking text is never used as evidence. */
+/** The search index proposes IDs. Only current, verified public objects may supply evidence. */
 @Component
 @RequiredArgsConstructor
 class CommunityLibrary {
     static final int POOL_LIMIT = 300;
-    private static final int SEARCH_CHARS = 32_000;
     private final KnowPostMapper posts;
     private final PublicFeedRevision revisions;
     private final ArticleBodyReader reader;
+    private final CommunityRecall recall;
     private final Cache<String, String> rankingText = Caffeine.newBuilder()
             .expireAfterWrite(Duration.ofMinutes(15))
             .maximumWeight(5_000_000)
@@ -51,31 +51,50 @@ class CommunityLibrary {
     }
 
     Mono<Selection> discover(String question) {
-        List<CommunitySource> pool = current(null);
-        List<CommunitySource> recent = pool.subList(0, Math.min(pool.size(), POOL_LIMIT));
-        return Flux.fromIterable(recent)
-                .flatMap(row -> Mono.fromCallable(() -> candidate(row))
+        return Mono.defer(() -> {
+            var hits = recall.find(question);
+            if (hits.isPresent()) {
+                // A healthy no-match should not trigger hundreds of object-store reads.
+                List<Long> ids = hits.get();
+                if (ids.isEmpty()) return Mono.just(new Selection(List.of(), false));
+                // A stale search hit must never expose a private, draft, or deleted row.
+                var eligible = posts.assistantSources(ids, revisions.supportsSourceRevision());
+                return rank(question, eligible, eligible.size() != ids.size());
+            }
+            // A failed ES request can still use the bounded legacy pool.
+            List<CommunitySource> pool = current(null);
+            return rank(question, pool.subList(0, Math.min(pool.size(), POOL_LIMIT)), pool.size() > POOL_LIMIT);
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private Mono<Selection> rank(String question, List<CommunitySource> candidates, boolean partial) {
+        return Flux.fromIterable(candidates)
+                .flatMap(row -> Mono.fromCallable(() -> candidate(row, question))
                         .subscribeOn(Schedulers.boundedElastic()), 4, 1)
                 .collectList()
                 .map(entries -> {
                     var ranked = CommunityRanker.candidates(question, entries);
-                    var byId = recent.stream().collect(Collectors.toMap(CommunitySource::id, Function.identity()));
-                    return new Selection(ranked.stream().map(byId::get).toList(), entries.size() < pool.size());
+                    var byId = candidates.stream().collect(Collectors.toMap(CommunitySource::id, Function.identity()));
+                    return new Selection(ranked.stream().map(byId::get).toList(), partial || entries.size() < candidates.size());
                 });
     }
 
-    private Entry candidate(CommunitySource row) {
+    private Entry candidate(CommunitySource row, String question) {
         String body;
         try {
-            body = rankingText.get(row.version(), key -> {
-                String raw = reader.read(row.contentUrl(), row.contentSha256());
-                return raw.substring(0, Math.min(raw.length(), SEARCH_CHARS));
-            });
+            body = rankingText.get(row.version(), key -> reader.read(row.contentUrl(), row.contentSha256()));
         } catch (RuntimeException unavailable) {
             // A failed read is not cached. Only discovery may skip an unavailable document.
             return null;
         }
         if (body == null || body.isBlank()) return null;
+        // Bound working memory on long posts without discarding their tail. Candidate snippets
+        // are query-specific and are never used for publication or cached as the complete body.
+        if (body.length() > 16_000) {
+            var article = new Article(row, "", ReadingPassage.normalize(body));
+            body = CommunityEvidence.select(List.of(article), question).blocks().stream()
+                    .map(block -> block.passage().text()).collect(Collectors.joining("\n"));
+        }
         return new Entry(row.id(), row.title(), Objects.toString(row.tags(), "") + " "
                 + Objects.toString(row.description(), ""), body);
     }

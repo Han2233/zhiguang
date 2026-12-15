@@ -67,6 +67,9 @@ class SearchCursorTest {
         }
         assertEquals(ids.stream().map(String::valueOf).toList(), all);
         for (var request : requests) {
+            assertEquals(List.of("body"), request.source().filter().excludes());
+            assertEquals(100_000, request.highlight().maxAnalyzedOffset());
+            assertEquals(150, request.highlight().fields().stream().filter(f -> "body".equals(f.name())).findFirst().orElseThrow().value().fragmentSize());
             assertTrue(request.sort().getFirst().isScore());
             assertEquals(List.of("publish_time", "like_count", "view_count", "content_id"),
                     request.sort().subList(1, 5).stream().map(s -> s.field().field()).toList());

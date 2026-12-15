@@ -203,3 +203,5 @@
   .companion textarea { scroll-margin-bottom: calc(86px + env(safe-area-inset-bottom)); }
 }
 .restore { margin: 0 4px 12px; color: #755448; font-size: 14px; }
+
+.sources ol:has(> li:nth-child(9)) { max-height: 260px; overflow: auto; }

@@ -154,3 +154,18 @@ test("restoring explanations keeps real dependencies and distinguishes general s
   assert.throws(() => recoverSearch(searchChat([generalTurn, turn], [])), /已损坏/);
   assert.throws(() => recoverSearch(searchChat([generalTurn], [{ id: sources[0].postId, title: "已选" }])), /已损坏/);
 });
+
+test("batch snapshots restore all 100 dependencies and compress later source arrays", () => {
+  const batch = Array.from({ length: 100 }, (_, i) => ({ ...sources[0], postId: String(i + 1) }));
+  const turns = [{ ...turn, sources: batch, claims: [{ text: "答案", citations: [batch[99]] }] },
+    { ...turn, sources: batch.map(source => ({ ...source, quote: "另一处来源预览。" })), claims: [{ text: "后续", citations: [batch[0]] }] }];
+  const saved = JSON.parse(JSON.stringify(searchChat(turns, [])));
+  assert.equal(saved.turns[0].sources.length, 100);
+  assert.ok(!("sources" in saved.turns[1]));
+  const result = recoverSearch(saved);
+  assert.equal(result.request.sources.length, 100);
+  assert.equal(result.turns[1].sources.length, 100);
+  assert.equal(result.turns[0].claims[0].citations[0].postId, "100");
+  assert.throws(() => recoverSearch(searchChat([turn, ...turns], [])), /损坏/);
+  assert.ok(searchChat([turn, turn], []).turns[1].sources);
+});

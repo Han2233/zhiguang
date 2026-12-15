@@ -3,7 +3,9 @@ import { readSearchAnswer, searchAnswerError } from "./searchAnswerEvents";
 import type { SearchAnswerEvent } from "./searchAnswerEvents";
 
 type SearchAnswerRequest = { question: string } & (
-  { postIds?: string[]; contextId?: never } | { postIds?: never; contextId: string }
+  { postIds?: string[]; overviewPostIds?: never; contextId?: never }
+  | { postIds?: never; overviewPostIds: string[]; contextId?: never }
+  | { postIds?: never; overviewPostIds?: never; contextId: string }
 );
 
 export async function askSearchAssistant(

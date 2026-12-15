@@ -16,6 +16,7 @@ import { numberCitations } from "./chatCitations";
 import { ChatComposer, ChatExchange, ChatHeading, PageIcon } from "./AssistantChat";
 import chat from "./AssistantChat.module.css";
 import styles from "./SearchAssistantPanel.module.css";
+import { matchesOverview, type overviewScope } from "./searchOverview";
 
 type Props = {
   accessToken?: string;
@@ -25,9 +26,10 @@ type Props = {
   onRemove: (id: string) => void;
   searchInput: string;
   initialQuestion: string;
+  overview: ReturnType<typeof overviewScope>;
 };
 
-export default function SearchAssistantPanel({ accessToken, owner, selected, onRestoreSelected, onRemove, searchInput, initialQuestion }: Props) {
+export default function SearchAssistantPanel({ accessToken, owner, selected, onRestoreSelected, onRemove, searchInput, initialQuestion, overview }: Props) {
   const location = useLocation();
   const { logout, isLoading } = useAuth();
   const navigate = useNavigate();
@@ -40,7 +42,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   const [draft, setDraft] = useState(restored?.question ?? initialQuestion);
   const [bookmark, setBookmark] = useState<Bookmark | null>(null);
   const [turns, setTurns] = useState<SearchTurn[]>([]);
-  const [active, setActive] = useState<(SearchTurn & { pendingText?: string }) | null>(null);
+  const [active, setActive] = useState<(SearchTurn & { pendingText?: string; overview?: boolean }) | null>(null);
   const [checking, setChecking] = useState(!!restored || !!savedId);
   const [opening, setOpening] = useState(false);
   const [status, setStatus] = useState("");
@@ -173,7 +175,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   function stop() {
     request.current?.abort();
     request.current = null;
-    if (active) setDraft(active.question);
+    if (active && !active.overview) setDraft(active.question);
     setActive(null);
     setStatus("");
   }
@@ -215,8 +217,9 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     navigate("/login", { state: { from } });
   }
 
-  async function submit() {
-    const question = draft.trim();
+  async function submit(batch?: NonNullable<Props["overview"]>) {
+    if (batch && (contextId || turns.length || selected.length || !accessToken || !owner || needsLogin)) return;
+    const question = batch?.question ?? draft.trim();
     if (busy || !question || question.length > 400 || request.current) return;
     if (!accessToken || !owner || needsLogin) {
       await login(question);
@@ -228,12 +231,12 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     let turn: SearchTurn = { id: (turns.at(-1)?.id ?? 0) + 1, question, sources: [], claims: [] };
     let pendingText = "";
     followLatest.current = true;
-    setActive(turn);
+    setActive({ ...turn, overview: !!batch });
     setStatus("正在查找相关原文…");
     setNotice("");
-    setDraft("");
+    if (!batch) setDraft("");
     try {
-      const payload = contextId ? { question, contextId } : {
+      const payload = batch ? { question, overviewPostIds: batch.ids } : contextId ? { question, contextId } : {
         question, ...(selected.length ? { postIds: selected.map(post => post.id) } : {})
       };
       await displayAnswer<SearchAnswerEvent>(signal, emit => askSearchAssistant(payload, accessToken, signal, emit), event => {
@@ -243,8 +246,11 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
             setStatus(event.text);
             return;
           case "sources":
+            if (batch && !matchesOverview(batch.ids, event.sources)) {
+              throw new SearchAnswerError("未能完整核对这批知文，请重新搜索后再试。");
+            }
             turn = { ...turn, sources: event.sources };
-            setStatus("正在根据原文整理回答…");
+            setStatus(batch ? `正在整理 ${event.sources.length} 篇知文…` : "正在根据原文整理回答…");
             break;
           case "delta":
             pendingText += event.text;
@@ -269,7 +275,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
             turn = { ...turn, contextId: event.contextId };
             break;
         }
-        setActive({ ...turn, pendingText });
+        setActive({ ...turn, pendingText, overview: !!batch });
       });
       if (!signal.aborted) {
         setTurns(previous => [...previous, turn]);
@@ -281,7 +287,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
       if (failure.invalidatesContext) invalidate(failure.message);
       else setNotice(failure.message);
       setNeedsLogin(failure.needsLogin);
-      setDraft(question);
+      if (!batch) setDraft(question);
       setStatus("");
     } finally {
       if (request.current === controller) {
@@ -331,6 +337,11 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     <section id="search-assistant" ref={panel} className={chat.chat} aria-labelledby="search-assistant-title">
       <ChatHeading id="search-assistant-title" title="问知光">
         <div className={styles.tools}>
+          {owner && accessToken && !needsLogin && overview && !selected.length && !shown.length && <button
+            type="button" className={styles.overview} disabled={busy}
+            title="总结当前已显示的公开知文" onClick={() => void submit(overview)}>
+            <PageIcon />{overview.label}
+          </button>}
           {owner && <ChatBookmark accessToken={accessToken} bookmark={bookmark} setBookmark={setBookmark}
             count={turns.length} disabled={busy} snapshot={() => searchChat(turns, selected)} />}
           {shown.length > 0 && <button type="button" aria-label="新对话" title="新对话" onClick={() => {
@@ -351,6 +362,8 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
             pendingText={turn === active ? active.pendingText : undefined}
             progress={turn === active && !turn.insufficient && !turn.explanation ? status || "正在回答" : undefined}
             onOpen={source => turn.contextId && void openSource(source, turn.contextId)}>
+            {turn.id === 1 && /^请总结这 \d+ 篇关于「/.test(turn.question) && turn.sources.length > 0
+              && <span className={styles.overviewScope}>已核对 {turn.sources.length} 篇</span>}
             {turn.explanation && <p>{turn.explanation}</p>}
             {turn.insufficient && <p>{turn.insufficient}</p>}
           </ChatExchange>
@@ -361,7 +374,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
 
       <ChatComposer id="search-question" inputRef={inputRef} draft={draft} setDraft={setDraft}
         busy={busy} sendLabel={sendLabel} suggestion={contextId ? undefined : searchInput.trim()}
-        placeholder={contextId ? "继续追问…" : "给知光发消息…"} onSubmit={submit}
+        placeholder={contextId ? "继续追问…" : "给知光发消息…"} onSubmit={() => void submit()}
         onStop={active ? () => { stop(); setNotice("已停止回答。"); } : undefined}>
         {selected.length > 0 && <ul className={styles.selection} aria-label="已选知文">
           {selected.map(post => <li key={post.id}>

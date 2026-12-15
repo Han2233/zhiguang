@@ -12,6 +12,7 @@ import FeedCard from "@/components/cards/FeedCard";
 import feedStyles from "./HomePage.module.css";
 import { useAuth } from "@/context/AuthContext";
 import SearchAssistantPanel from "./SearchAssistantPanel";
+import { overviewScope } from "./searchOverview";
 import { assistantOwner, consumeLoginDraft, readLoginDraft, readOpenCitation, type SelectedPost } from "./searchAssistantSession";
 
 const SearchPage = () => {
@@ -158,6 +159,7 @@ const SearchView = ({ term, signedIn, accessToken, owner, draftTicket, onSubmit 
           onRemove={id => setSelected(previous => previous.filter(post => post.id !== id))}
           searchInput={q}
           initialQuestion={initial.question}
+          overview={signedIn && !busy ? overviewScope(term, results) : null}
         />
         {term && <div className={styles.results}>
           <div className={styles.status} role="status">

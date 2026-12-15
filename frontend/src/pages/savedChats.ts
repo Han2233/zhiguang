@@ -5,7 +5,8 @@ import type { SearchTurn, SelectedPost } from "./searchAssistantSession";
 
 type ReadingTurn = { focus?: ReadingFocus; question: string; claims: ArticleClaim[]; explanation?: string; insufficient?: string };
 type ReadingChat = { kind: "article"; articleTitle?: string; hash: string; turns: ReadingTurn[] };
-type SearchChat = { kind: "search"; selected: SelectedPost[]; turns: Omit<SearchTurn, "id" | "contextId">[] };
+type SearchChatTurn = Omit<SearchTurn, "id" | "contextId" | "sources"> & { sources?: SearchSource[] };
+type SearchChat = { kind: "search"; selected: SelectedPost[]; turns: SearchChatTurn[] };
 export type SavedChat = ReadingChat | SearchChat;
 export type Bookmark = { id: string; updatedAt: number; count: number };
 export type Entry = Bookmark & { title: string; postId?: string; articleTitle?: string };
@@ -34,8 +35,17 @@ export function readingChat(hash: string, turns: (Omit<ReadingTurn, "insufficien
 }
 
 export function searchChat(turns: SearchTurn[], selected: SelectedPost[]): SearchChat {
+  const first = turns[0]?.sources;
   return { kind: "search", selected: selected.map(({ id, title }) => ({ id, title })),
-    turns: turns.map(({ question, claims, sources, insufficient, explanation }) => ({ question, claims, sources, insufficient, explanation })) };
+    turns: turns.map(({ question, claims, sources, insufficient, explanation }, i) => {
+      const reuse = i > 0 && first?.length > 5 && first.length === sources.length
+        && first.every((prior, n) => {
+          const current = sources[n];
+          return prior.postId === current.postId && prior.version === current.version
+            && prior.contentSha256 === current.contentSha256 && prior.title === current.title && prior.author === current.author;
+        });
+      return { question, claims, ...(reuse ? {} : { sources }), insufficient, explanation };
+    }) };
 }
 
 function invalid(): never {
@@ -67,10 +77,14 @@ export function recoverSearch(data: SavedChat) {
   if (data.kind !== "search" || !Array.isArray(data.selected) || data.selected.length > 5) return invalid();
   const documents = new Map<string, SearchSource>();
   const questions: string[] = [];
+  let firstSources: SearchSource[] = [];
   const turns: SearchTurn[] = data.turns.map((turn, index) => {
     checkTurn(turn);
-    if (!Array.isArray(turn.sources) || turn.sources.length > 5) return invalid();
-    const sources = turn.sources.map(searchSource);
+    const savedSources = turn.sources === undefined && index > 0 && firstSources.length > 5
+      ? firstSources : turn.sources;
+    if (!Array.isArray(savedSources) || savedSources.length > 100) return invalid();
+    const sources = savedSources.map(searchSource);
+    if (index === 0) firstSources = sources;
     if (sources.length) {
       // All follow-ups in a context depend on the same full set, even uncited documents.
       if (documents.size && documents.size !== sources.length) return invalid();

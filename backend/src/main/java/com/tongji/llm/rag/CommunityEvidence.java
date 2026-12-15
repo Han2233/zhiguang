@@ -6,6 +6,8 @@ import com.tongji.llm.rag.CommunityLibrary.Article;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.PriorityQueue;
+import java.util.function.ToDoubleFunction;
 
 /** Every selected document gets a share of the prompt, including the last one. */
 record CommunityEvidence(List<Source> previews, List<Block> blocks) {
@@ -31,42 +33,87 @@ record CommunityEvidence(List<Source> previews, List<Block> blocks) {
         }
     }
 
+    private record PositionedBlock(int offset, Block block) {}
+    private static final Comparator<PositionedBlock> BEST_FIRST =
+            Comparator.comparingDouble((PositionedBlock entry) -> entry.block().score()).reversed()
+                    .thenComparingInt(PositionedBlock::offset);
+
     static CommunityEvidence select(List<Article> articles, String question) {
         var previews = new ArrayList<Source>();
         var blocks = new ArrayList<Block>();
+        var scorer = CommunityRanker.passageScorer(question);
         for (Article article : articles) {
-            List<Block> ranked = new ArrayList<>();
-            // Limit per-request work on pathological Markdown with many tiny lines.
-            String body = article.body();
-            for (ReadingPassage passage : ReadingPassage.split(body.substring(0, Math.min(body.length(), 32_000)))) {
-                String text = passage.text();
-                int line = passage.line();
-                for (int start = 0; start < text.length();) {
-                    int end = Math.min(text.length(), start + WINDOW);
-                    if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
-                    String part = text.substring(start, end);
-                    if (!part.isBlank()) {
-                        ranked.add(new Block(article, new ReadingPassage(line, part),
-                                CommunityRanker.scorePassage(question, part)));
-                    }
-                    start = end;
-                    line += (int) part.chars().filter(c -> c == '\n').count();
-                }
-            }
-            if (ranked.isEmpty()) throw new CommunityLibrary.SourceChanged();
-            ranked.sort(Comparator.comparingDouble(Block::score).reversed());
-            previews.add(ranked.getFirst().preview());
-            int remaining = BUDGET / articles.size();
-            List<Block> kept = new ArrayList<>();
-            for (Block block : ranked) {
-                if (kept.size() >= MAX_BLOCKS_PER_POST) break;
-                if (block.passage.text().length() > remaining) continue;
-                kept.add(block);
-                remaining -= block.passage.text().length();
-            }
-            kept.sort(Comparator.comparingInt(b -> b.passage.line()));
+            int budget = BUDGET / articles.size();
+            List<Block> kept = select(article, scorer, budget, CommunityRanker.isSummary(question));
+            if (kept.isEmpty()) throw new CommunityLibrary.SourceChanged();
+            previews.add(kept.getFirst().preview());
+            kept.sort(Comparator.comparingInt(block -> block.passage().line()));
             blocks.addAll(kept);
         }
         return new CommunityEvidence(List.copyOf(previews), List.copyOf(blocks));
+    }
+
+    private static List<Block> select(Article article, ToDoubleFunction<String> scorer, int budget, boolean summary) {
+        int window = Math.min(WINDOW, budget);
+        var candidates = new PriorityQueue<>(MAX_BLOCKS_PER_POST, BEST_FIRST.reversed());
+        String body = article.body();
+        // A general summary receives evidence from across the chapter, including at low lexical scores.
+        int bands = summary ? Math.max(1, budget / window / 2) : 0;
+        var overview = new PositionedBlock[bands];
+        int line = 1;
+        for (int offset = 0; offset < body.length();) {
+            int end = Math.min(body.length(), offset + window);
+            int paragraphBreak = offset;
+            for (int i = offset; i + 1 < end; i++) {
+                if (body.charAt(i) == '\n' && (body.charAt(i + 1) == '\n' || body.charAt(i + 1) == '#')) {
+                    paragraphBreak = i + 1;
+                    break;
+                }
+            }
+            if (paragraphBreak > offset) end = paragraphBreak;
+            else if (end < body.length()) {
+                int breakAt = end;
+                while (breakAt > offset + window / 2 && body.charAt(breakAt - 1) != '\n') breakAt--;
+                if (breakAt > offset + window / 2) end = breakAt;
+                else if (Character.isHighSurrogate(body.charAt(end - 1))) end--;
+            }
+            String text = body.substring(offset, end);
+            if (!text.isBlank()) {
+                var positioned = new PositionedBlock(offset, new Block(article, new ReadingPassage(line, text),
+                        scorer.applyAsDouble(text)));
+                candidates.add(positioned);
+                if (candidates.size() > MAX_BLOCKS_PER_POST) candidates.remove();
+                if (bands > 0) {
+                    int band = (int) ((long) offset * bands / body.length());
+                    if (overview[band] == null || BEST_FIRST.compare(positioned, overview[band]) < 0) {
+                        overview[band] = positioned;
+                    }
+                }
+            }
+            int advance = text.length();
+            if (advance == window && end < body.length() && text.indexOf('\n') < 0 && window > 160) {
+                advance -= 80;
+                if (Character.isLowSurrogate(body.charAt(offset + advance))) advance--;
+            }
+            line += (int) text.substring(0, advance).chars().filter(c -> c == '\n').count();
+            offset += advance;
+        }
+        if (candidates.isEmpty()) return List.of();
+        var selected = new ArrayList<PositionedBlock>();
+        int remaining = budget;
+        for (var entry : overview) {
+            if (entry == null) continue;
+            selected.add(entry);
+            remaining -= entry.block().passage().text().length();
+        }
+        for (var entry : candidates.stream().sorted(BEST_FIRST).toList()) {
+            if (selected.size() == MAX_BLOCKS_PER_POST) break;
+            int length = entry.block().passage().text().length();
+            if (length > remaining || selected.contains(entry)) continue;
+            selected.add(entry);
+            remaining -= length;
+        }
+        selected.sort(BEST_FIRST);
+        return new ArrayList<>(selected.stream().map(PositionedBlock::block).toList());
     }
 }

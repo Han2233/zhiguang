@@ -14,11 +14,10 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.client.RestClientException;
 import org.springframework.boot.web.client.RestTemplateBuilder;
@@ -29,6 +28,9 @@ import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -41,10 +43,15 @@ import com.tongji.knowpost.model.KnowPostFeedRow;
  * 搜索索引写入服务：负责 upsert/软删 以及首次启动的索引回灌。
  */
 @Service
+@DependsOn("searchIndexInitializer")
 @RequiredArgsConstructor
 public class SearchIndexService {
     private static final Logger log = LoggerFactory.getLogger(SearchIndexService.class);
     private static final String INDEX = "zhiguang_content_index";
+    private static final int MAX_BODY_BYTES = 2 * 1024 * 1024;
+
+    @Value("${zhiguang.search.reindex-existing:false}")
+    private boolean reindexExisting;
 
     private final ElasticsearchClient es;
     private final KnowPostMapper knowPostMapper;
@@ -56,15 +63,16 @@ public class SearchIndexService {
             .build();
 
     /**
-     * 启动时若索引为空，进行历史数据回灌（分页）。
+     * 启动时填充空索引。已建索引仅在显式启用时按当前发布状态重建。
      */
     @PostConstruct
     public void ensureBackfill() {
         try {
             long cnt = es.count(c -> c.index(INDEX)).count();
-            if (cnt > 0) return;
+            if (cnt > 0 && !reindexExisting) return;
             int limit = 500;
             int offset = 0;
+            int failed = 0;
             while (true) {
                 List<KnowPostFeedRow> rows = knowPostMapper.listFeedPublic(limit, offset);
                 if (rows == null || rows.isEmpty()) {
@@ -72,11 +80,16 @@ public class SearchIndexService {
                     break;
                 }
                 for (KnowPostFeedRow r : rows) {
-                    syncKnowPost(r.getId());
+                    try {
+                        syncKnowPost(r.getId());
+                    } catch (RuntimeException e) {
+                        failed++;
+                        log.warn("Could not backfill search document {}: {}", r.getId(), e.getMessage());
+                    }
                 }
                 offset += rows.size();
             }
-            log.info("Search index backfill completed: {} documents", es.count(c -> c.index(INDEX)).count());
+            log.info("Search index backfill completed: {} visited, {} failed", offset, failed);
         } catch (Exception e) {
             log.warn("Search index backfill skipped: {}", e.getMessage());
         }
@@ -131,12 +144,12 @@ public class SearchIndexService {
         }
 
         // 正文缺失或对象存储暂时不可用时，仍可按标题和描述检索。
-        String body = fetchContent(row.getContentUrl());
+        String body = fetchContent(row.getContentUrl(), row.getContentSha256());
         if (body == null || body.isBlank()) {
             body = row.getDescription();
         }
         if (body != null) {
-            doc.put("body", truncate(body, 4000));
+            doc.put("body", body);
         }
 
         Map<String, Long> counts = counterService.getCounts("knowpost", String.valueOf(row.getId()), List.of("like","fav"));
@@ -150,22 +163,24 @@ public class SearchIndexService {
         return doc;
     }
 
-    private String fetchContent(String url) {
+    private String fetchContent(String url, String expectedSha) {
         if (url == null || url.isBlank()) {
             return null;
         }
 
-        HttpHeaders headers = new HttpHeaders();
-        headers.setAccept(List.of(MediaType.TEXT_HTML, MediaType.TEXT_PLAIN, MediaType.APPLICATION_JSON));
         try {
-            ResponseEntity<byte[]> response = http.exchange(url, HttpMethod.GET, new HttpEntity<>(headers), byte[].class);
-            byte[] bytes = response.getBody();
-            if (bytes == null || bytes.length == 0) {
-                return null;
-            }
-            MediaType contentType = response.getHeaders().getContentType();
-            Charset headerCharset = contentType != null ? contentType.getCharset() : null;
-            return new String(bytes, pickCharset(bytes, headerCharset, sniffHtmlCharset(bytes)));
+            return http.execute(url, HttpMethod.GET,
+                    request -> request.getHeaders().setAccept(List.of(MediaType.TEXT_HTML, MediaType.TEXT_PLAIN,
+                            MediaType.APPLICATION_JSON)), response -> {
+                        if (response.getHeaders().getContentLength() > MAX_BODY_BYTES) return null;
+                        byte[] bytes = response.getBody().readNBytes(MAX_BODY_BYTES + 1);
+                        if (bytes.length == 0 || bytes.length > MAX_BODY_BYTES || !matchesHash(bytes, expectedSha)) {
+                            return null;
+                        }
+                        MediaType contentType = response.getHeaders().getContentType();
+                        Charset headerCharset = contentType == null ? null : contentType.getCharset();
+                        return new String(bytes, pickCharset(bytes, headerCharset, sniffHtmlCharset(bytes)));
+                    });
         } catch (RestClientException | IllegalArgumentException e) {
             log.debug("Article body is unavailable; indexing its description");
             return null;
@@ -231,15 +246,14 @@ public class SearchIndexService {
         return cnt;
     }
 
-    /**
-     * 截断字符串到最大长度。
-     */
-    private String truncate(String s, int max) {
-        if (s == null) {
-            return null;
+    private static boolean matchesHash(byte[] bytes, String expected) {
+        if (expected == null || expected.isBlank()) return true;
+        try {
+            byte[] sha = MessageDigest.getInstance("SHA-256").digest(bytes);
+            return HexFormat.of().formatHex(sha).equalsIgnoreCase(expected);
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
         }
-
-        return s.length() <= max ? s : s.substring(0, max);
     }
 
     /**

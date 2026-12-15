@@ -15,3 +15,7 @@
     max-height: clamp(160px, 100dvh - 400px - env(safe-area-inset-bottom), 45dvh);
   }
 }
+.overview { white-space: nowrap; }
+.tools .overview { color: var(--color-primary-strong); background: var(--tint); padding: 5px 9px; }
+.tools .overview:disabled { opacity: .55; }
+.overviewScope { font-size: 12px; color: var(--color-text-muted); }

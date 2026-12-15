@@ -36,7 +36,7 @@ export function searchAnswerError(status: number, code: unknown): SearchAnswerEr
   if (code === "CONTEXT_EXPIRED" || status === 409) return new SearchAnswerError("原回答已失效，请重新提问。", true);
   if (code === "BUSY" || status === 429) return new SearchAnswerError("提问的人较多，请稍后重试。");
   if (status === 403) return new SearchAnswerError("当前账号暂时无法使用问知光。", true);
-  if (status === 400) return new SearchAnswerError("请确认问题在 1 至 400 字以内，并最多选择 5 篇知文。");
+  if (status === 400) return new SearchAnswerError("请确认问题在 1 至 400 字以内，并确认所选知文可用。");
   return new SearchAnswerError("暂时无法回答，请稍后重试。");
 }
 
@@ -102,7 +102,7 @@ export async function readSearchAnswer(
           onEvent({ type: "progress", text: string(event.text) });
           break;
         case "sources":
-          if (sources || terminal || !Array.isArray(event.sources) || event.sources.length > 30) return invalidAnswer();
+          if (sources || terminal || !Array.isArray(event.sources) || event.sources.length > 100) return invalidAnswer();
           sources = event.sources.map(searchSource);
           onEvent({ type: "sources", sources });
           break;

@@ -1,6 +1,8 @@
 package com.tongji.llm.rag;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.tongji.auth.token.JwtService;
 import com.tongji.comment.PrivateCommentSource;
 import com.tongji.common.web.GlobalExceptionHandler;
@@ -217,5 +219,31 @@ class SavedChatControllerTest {
         } catch (java.io.IOException impossible) {
             throw new AssertionError(impossible);
         }
+    }
+
+    @Test
+    void largeFollowupsCanReuseFirstScopeButCannotCiteOtherDocuments() throws Exception {
+        var root = json.createObjectNode();
+        var data = root.putObject("data").put("kind", "search");
+        data.putArray("selected");
+        var turns = data.putArray("turns");
+        var first = turns.addObject().put("question", "总结");
+        var sources = first.putArray("sources");
+        for (int i = 1; i <= 100; i++) {
+            sources.addObject().put("postId", String.valueOf(i)).put("title", "旅行" + i).put("author", "作者")
+                    .put("version", SHA).put("contentSha256", SHA).put("quote", "周末").put("line", 1).put("endLine", 1);
+        }
+        for (var turn : List.of(first, turns.addObject().put("question", "周六呢"), turns.addObject().put("question", "周日呢"))) {
+            turn.putArray("claims").addObject().put("text", "周末可以").putArray("citations").add(sources.get(99).<JsonNode>deepCopy());
+        }
+        when(store.put(eq(37L), eq(ID), any())).thenReturn(new Entry(ID, 123L, 3, "总结", null, null));
+        mvc.perform(put(CHAT).contentType(MediaType.APPLICATION_JSON).content(root.toString())).andExpect(status().isOk());
+        first.remove("sources");
+        mvc.perform(put(CHAT).contentType(MediaType.APPLICATION_JSON).content(root.toString())).andExpect(status().isBadRequest());
+        first.set("sources", sources);
+        ((ObjectNode) turns.at("/2/claims/0/citations/0")).put("postId", "101");
+        mvc.perform(put(CHAT).contentType(MediaType.APPLICATION_JSON).content(root.toString())).andExpect(status().isBadRequest());
+        verify(store).put(eq(37L), eq(ID), any());
+        verifyNoMoreInteractions(store);
     }
 }

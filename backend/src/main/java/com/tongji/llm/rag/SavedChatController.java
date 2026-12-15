@@ -156,7 +156,10 @@ public class SavedChatController {
             } else if (turn.has("insufficient")) text(turn.get("insufficient"), 400);
             else if (claims.isEmpty()) throw invalid();
 
-            Map<Long, Document> sources = article ? Map.of() : sources(turn.path("sources"));
+            // A repeated large batch may omit previews. Only inherit from a validated, fixed scope.
+            boolean inherited = !article && !turn.has("sources") && documents.size() > 5
+                    && turns.get(0).path("sources").size() > 5;
+            Map<Long, Document> sources = article ? Map.of() : inherited ? documents : sources(turn.path("sources"));
             if (!article && explanation && sources.isEmpty()) general = true;
             if (general && (!selection.isEmpty() || !sources.isEmpty())) throw invalid();
             if (!documents.isEmpty() && !documents.equals(sources)) throw invalid();
@@ -202,7 +205,7 @@ public class SavedChatController {
 
     private static Map<Long, Document> sources(JsonNode value) {
         Map<Long, Document> sources = new HashMap<>();
-        for (JsonNode item : array(value, 0, 5)) {
+        for (JsonNode item : array(value, 0, 100)) {
             Document doc = document(item);
             if (sources.put(doc.id(), doc) != null) throw invalid();
         }

@@ -129,13 +129,66 @@ class ReadingAnswerTest {
         allow();
         String body = "填充".repeat(4300) + "\n\n真实句子";
         when(reader.read("url", SHA)).thenReturn(body);
+        when(index.ensureCurrentIndex(17)).thenReturn(true);
         when(vectors.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(
-                new Document("伪造句子", Map.of("postId", "17", "contentSha256", SHA)),
-                new Document("真实句子", Map.of("postId", "17", "contentSha256", "old")),
-                new Document("真实句子", Map.of("postId", "18", "contentSha256", SHA))));
+                new Document("伪造句子", Map.of("postId", "17", "contentSha256", SHA,
+                        "ragSchema", RagIndexService.SCHEMA)),
+                new Document("真实句子", Map.of("postId", "17", "contentSha256", "old", "ragSchema", RagIndexService.SCHEMA)),
+                new Document("真实句子", Map.of("postId", "18", "contentSha256", SHA, "ragSchema", RagIndexService.SCHEMA))));
         var events = collect(ArticleBodyReader.sha256(body.getBytes(StandardCharsets.UTF_8)));
         assertEquals(List.of("progress", "insufficient", "done"), events.stream().map(ReadingEvent::type).toList());
         verifyNoInteractions(chat);
+    }
+
+    @Test
+    void vectorFailureStillAnswersWithLateVerifiedEvidence() {
+        allow();
+        String quote = "占位符默认是半透明或浅灰色。";
+        String body = "无关材料".repeat(10_000) + "\n\n" + quote;
+        when(reader.read("url", SHA)).thenReturn(body);
+        when(index.ensureCurrentIndex(17L)).thenReturn(true);
+        when(vectors.similaritySearch(any(SearchRequest.class))).thenThrow(new IllegalStateException());
+        generate(Flux.just("{\"block\":1,\"text\":\"通常是浅灰色\",\"quote\":\"" + quote + "\"}"));
+        var events = service.answer(17L, "占位符默认是什么颜色？",
+                        ArticleBodyReader.sha256(body.getBytes(StandardCharsets.UTF_8)), 5, 1024)
+                .collectList().block(Duration.ofSeconds(5));
+        assertEquals(new ReadingEvent("claim", "通常是浅灰色", quote, 3, 3), events.get(1));
+    }
+
+    @Test
+    void longOverviewSamplesChaptersAndIncludesTheEnding() {
+        StringBuilder body = new StringBuilder();
+        for (int i = 1; i <= 10; i++) {
+            body.append("## 第").append(i).append("章\n");
+            body.append("这里是材料。".repeat(300)).append("\n\n");
+        }
+        body.append("这是全文最后一条例外。");
+        var summary = ReadingRetrieval.summary(body.toString(), "总结整篇文章的要点");
+        assertTrue(summary.partial());
+        assertTrue(summary.passages().getFirst().text().startsWith("## 第1章"));
+        assertTrue(summary.passages().getLast().text().endsWith("这是全文最后一条例外。"));
+        assertTrue(summary.passages().stream().filter(p -> p.text().startsWith("##")).count() >= 4);
+        assertTrue(summary.passages().stream().mapToInt(p -> p.text().length()).sum() <= 8000);
+    }
+
+    @Test
+    void topicSummaryKeepsRelevantEvidenceBetweenChapterStarts() {
+        var text = new StringBuilder();
+        String refundRule = "退款条件：激活后仍可在七日内申请退款。";
+        for (int i = 1; i <= 12; i++) {
+            text.append("## 第").append(i).append("章\n\n");
+            text.append("本段介绍展会布置及会场安排。".repeat(240)).append("\n\n");
+            if (i == 7) text.append(refundRule).append("\n\n");
+        }
+        text.append("全文结束。");
+        var generic = ReadingRetrieval.summary(text.toString(), "概括全文");
+        assertTrue(generic.passages().stream().noneMatch(p -> p.text().contains(refundRule)));
+        var focused = ReadingRetrieval.summary(text.toString(), "梳理文章中的退款条件");
+        assertTrue(focused.partial());
+        assertTrue(focused.passages().stream().anyMatch(p -> p.text().contains(refundRule)));
+        assertTrue(focused.passages().stream().filter(p -> p.text().startsWith("##")).count() >= 4);
+        assertTrue(focused.passages().getLast().text().endsWith("全文结束。"));
+        assertTrue(focused.passages().stream().mapToInt(p -> p.text().length()).sum() <= 8000);
     }
 
     @Test
