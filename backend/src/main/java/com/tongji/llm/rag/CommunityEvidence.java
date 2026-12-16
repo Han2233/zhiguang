@@ -15,7 +15,11 @@ record CommunityEvidence(List<Source> previews, List<Block> blocks) {
     private static final int WINDOW = 800;
     private static final int MAX_BLOCKS_PER_POST = 24;
 
-    record Block(Article article, ReadingPassage passage, double score) {
+    record Block(Article article, ReadingPassage passage, double score, String section) {
+        Block(Article article, ReadingPassage passage, double score) {
+            this(article, passage, score, "");
+        }
+
         Source preview() {
             String text = passage.text().stripLeading();
             int start = passage.line() + (int) passage.text().substring(0, passage.text().length() - text.length())

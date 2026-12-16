@@ -27,9 +27,10 @@ type Props = {
   searchInput: string;
   initialQuestion: string;
   overview: ReturnType<typeof overviewScope>;
+  collectOverview?: (signal: AbortSignal) => Promise<ReturnType<typeof overviewScope>>;
 };
 
-export default function SearchAssistantPanel({ accessToken, owner, selected, onRestoreSelected, onRemove, searchInput, initialQuestion, overview }: Props) {
+export default function SearchAssistantPanel({ accessToken, owner, selected, onRestoreSelected, onRemove, searchInput, initialQuestion, overview, collectOverview }: Props) {
   const location = useLocation();
   const { logout, isLoading } = useAuth();
   const navigate = useNavigate();
@@ -217,9 +218,10 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     navigate("/login", { state: { from } });
   }
 
-  async function submit(batch?: NonNullable<Props["overview"]>) {
-    if (batch && (contextId || turns.length || selected.length || !accessToken || !owner || needsLogin)) return;
-    const question = batch?.question ?? draft.trim();
+  async function submit(batch?: NonNullable<Props["overview"]>, expand?: Props["collectOverview"]) {
+    const isOverview = !!(batch || expand);
+    if (isOverview && (contextId || turns.length || selected.length || !accessToken || !owner || needsLogin)) return;
+    let question = batch?.question ?? (expand ? "总结最多前 100 篇" : draft.trim());
     if (busy || !question || question.length > 400 || request.current) return;
     if (!accessToken || !owner || needsLogin) {
       await login(question);
@@ -231,11 +233,27 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     let turn: SearchTurn = { id: (turns.at(-1)?.id ?? 0) + 1, question, sources: [], claims: [] };
     let pendingText = "";
     followLatest.current = true;
-    setActive({ ...turn, overview: !!batch });
-    setStatus("正在查找相关原文…");
+    setActive({ ...turn, question: expand ? "总结最多前 100 篇" : question, overview: isOverview });
+    setStatus(expand ? "正在收集搜索结果…" : "正在查找相关原文…");
     setNotice("");
-    if (!batch) setDraft("");
+    if (!isOverview) setDraft("");
     try {
+      if (expand) {
+        try {
+          const frozen = await expand(signal);
+          if (signal.aborted) return;
+          if (!frozen) throw new SearchAnswerError("当前结果不足两篇，无法总结。");
+          batch = frozen;
+          question = frozen.question;
+          turn = { ...turn, question };
+          setActive({ ...turn, overview: true });
+          setStatus(`正在核对 ${frozen.ids.length} 篇知文…`);
+        } catch (error) {
+          if (signal.aborted) return;
+          if (error instanceof SearchAnswerError) throw error;
+          throw new SearchAnswerError("搜索结果加载失败，请重新尝试总结。");
+        }
+      }
       const payload = batch ? { question, overviewPostIds: batch.ids } : contextId ? { question, contextId } : {
         question, ...(selected.length ? { postIds: selected.map(post => post.id) } : {})
       };
@@ -287,7 +305,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
       if (failure.invalidatesContext) invalidate(failure.message);
       else setNotice(failure.message);
       setNeedsLogin(failure.needsLogin);
-      if (!batch) setDraft(question);
+      if (!isOverview) setDraft(question);
       setStatus("");
     } finally {
       if (request.current === controller) {
@@ -337,11 +355,17 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     <section id="search-assistant" ref={panel} className={chat.chat} aria-labelledby="search-assistant-title">
       <ChatHeading id="search-assistant-title" title="问知光">
         <div className={styles.tools}>
-          {owner && accessToken && !needsLogin && overview && !selected.length && !shown.length && <button
-            type="button" className={styles.overview} disabled={busy}
-            title="总结当前已显示的公开知文" onClick={() => void submit(overview)}>
-            <PageIcon />{overview.label}
-          </button>}
+          {owner && accessToken && !needsLogin && (overview || collectOverview) && !selected.length && !shown.length && <>
+            {overview && <button type="button" className={styles.overview} disabled={busy}
+              title="总结当前已显示的公开知文" onClick={() => void submit(overview)}>
+              <PageIcon />{overview.label}
+            </button>}
+            {collectOverview && <button type="button" className={styles.overview} disabled={busy}
+              title="继续读取搜索结果，最多总结前 100 篇"
+              onClick={() => void submit(overview ?? undefined, collectOverview)}>
+              最多前 100 篇
+            </button>}
+          </>}
           {owner && <ChatBookmark accessToken={accessToken} bookmark={bookmark} setBookmark={setBookmark}
             count={turns.length} disabled={busy} snapshot={() => searchChat(turns, selected)} />}
           {shown.length > 0 && <button type="button" aria-label="新对话" title="新对话" onClick={() => {

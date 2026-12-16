@@ -12,7 +12,7 @@ import FeedCard from "@/components/cards/FeedCard";
 import feedStyles from "./HomePage.module.css";
 import { useAuth } from "@/context/AuthContext";
 import SearchAssistantPanel from "./SearchAssistantPanel";
-import { overviewScope } from "./searchOverview";
+import { loadOverview, OVERVIEW_LIMIT, overviewScope } from "./searchOverview";
 import { assistantOwner, consumeLoginDraft, readLoginDraft, readOpenCitation, type SelectedPost } from "./searchAssistantSession";
 
 const SearchPage = () => {
@@ -132,6 +132,13 @@ const SearchView = ({ term, signedIn, accessToken, owner, draftTicket, onSubmit 
   const busy = signedIn ? loading : guestFeed.loading;
   const problem = signedIn ? error : guestFeed.error;
   const more = signedIn ? nextAfter : guestFeed.hasMore;
+  const overview = signedIn && !busy && !problem ? overviewScope(term, results) : null;
+  const collectOverview = signedIn && !busy && !problem && !!term
+    && (overview?.ids.length ?? 0) < OVERVIEW_LIMIT && nextAfter
+    ? (signal: AbortSignal) => loadOverview(term, results, nextAfter,
+      (after, pageSignal) => searchService.query({ q: term, after }, pageSignal), signal)
+    : undefined;
+
 
   return (
     <AppLayout>
@@ -159,7 +166,8 @@ const SearchView = ({ term, signedIn, accessToken, owner, draftTicket, onSubmit 
           onRemove={id => setSelected(previous => previous.filter(post => post.id !== id))}
           searchInput={q}
           initialQuestion={initial.question}
-          overview={signedIn && !busy ? overviewScope(term, results) : null}
+          overview={overview}
+          collectOverview={collectOverview}
         />
         {term && <div className={styles.results}>
           <div className={styles.status} role="status">
