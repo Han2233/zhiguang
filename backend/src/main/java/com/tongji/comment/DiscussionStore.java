@@ -9,18 +9,14 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashSet;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
-import java.util.regex.Pattern;
 
 @Repository
 @RequiredArgsConstructor
 class DiscussionStore {
-    private static final int MAX_ENTRIES = 40;
-    private static final int MAX_CHARS = 8_000;
-    private static final Pattern SPACING = Pattern.compile("[\\s\\p{Z}]+");
+    private static final int SCAN_LIMIT = 10_000;
 
     // Visible human rows are append-only apart from soft deletes. Count and newest ID
     // catch changes outside the sample, including a delete and insert with equal counts.
@@ -34,59 +30,71 @@ class DiscussionStore {
                 AND NOT EXISTS (SELECT 1 FROM knowpost_assistant_disabled d WHERE d.post_id = p.id)
             GROUP BY p.creator_id, v.revision
             """;
-    // Interleave four time slices, taking first contributions from different threads
-    // before deep replies. Give author notes and possible counterexamples their own slots.
-    private static final String CANDIDATES = """
-            SELECT id, thread_id, parent_id, author_id, body
-            FROM (
-                SELECT id, COALESCE(root_id, id) AS thread_id, parent_id, author_id, body,
-                       NTILE(4) OVER (ORDER BY created_at_ms, id) AS period_no,
-                       ROW_NUMBER() OVER (PARTITION BY COALESCE(root_id, id) ORDER BY created_at_ms, id) AS depth_no,
-                       CASE WHEN author_id = ? THEN 1
-                            WHEN body LIKE '%但是%' OR body LIKE '%不过%' OR body LIKE '%不同意%'
-                              OR body LIKE '%不一定%' OR body LIKE '%反例%' OR body LIKE '%相反%'
-                            THEN 2 ELSE 3 END AS category
-                FROM knowpost_comment
-                WHERE post_id = ? AND deleted_at_ms IS NULL AND assistant_task_id IS NULL AND author_id IS NOT NULL
-            ) candidates
-            ORDER BY ROW_NUMBER() OVER (PARTITION BY period_no, category ORDER BY depth_no, id DESC),
-                     category, period_no DESC, id DESC
-            LIMIT 160
+    // The application assigns auto-increment IDs under the post lock. Skip the window
+    // sort on normal threads. Above the scan limit, interleave chronological bands.
+    private static final String VISIBLE = """
+            FROM knowpost_comment WHERE post_id = ? AND deleted_at_ms IS NULL
+                AND assistant_task_id IS NULL AND author_id IS NOT NULL
             """;
+    private static final String ALL = """
+            SELECT id, COALESCE(root_id, id), parent_id, author_id, body
+            """ + VISIBLE + " ORDER BY id LIMIT " + SCAN_LIMIT;
+    private static final String LARGE = """
+            SELECT id, COALESCE(root_id, id), parent_id, author_id, body FROM (
+                SELECT id, root_id, parent_id, author_id, body,
+                       NTILE(64) OVER (ORDER BY id) AS band
+            """ + VISIBLE + """
+            ) candidates
+            ORDER BY ROW_NUMBER() OVER (PARTITION BY band ORDER BY
+                CASE WHEN author_id = ? THEN 0 ELSE 1 END, id DESC), band DESC
+            """ + " LIMIT " + SCAN_LIMIT;
 
     private final JdbcTemplate jdbc;
 
     record Version(long postId, long creator, long revision, long total, long newest) {}
     record Snapshot(Version version, List<Entry> entries) {}
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Snapshot read(long postId) {
-        Version version = jdbc.query(HEADER, (rs, row) -> new Version(postId, rs.getLong(1), rs.getLong(2),
+    Version version(long postId) {
+        return jdbc.query(HEADER, (rs, row) -> new Version(postId, rs.getLong(1), rs.getLong(2),
                 rs.getLong(3), rs.getLong(4)), postId).stream().findFirst()
                 .orElseThrow(() -> new CommentStore.Problem(HttpStatus.NOT_FOUND, "当前讨论无法总结。"));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Snapshot read(long postId) {
+        Version version = version(postId);
         if (version.total() == 0) return new Snapshot(version, List.of());
-        var candidates = jdbc.query(CANDIDATES, (rs, row) -> new Entry(rs.getString(1), rs.getString(2),
-                rs.getString(3), rs.getLong(4) == version.creator(), rs.getString(5)), version.creator(), postId);
+        boolean bounded = version.total() > SCAN_LIMIT;
+        var candidates = jdbc.query(bounded ? LARGE : ALL, (rs, row) -> new Entry(rs.getString(1), rs.getString(2),
+                rs.getString(3), rs.getLong(4) == version.creator(), rs.getString(5)),
+                bounded ? new Object[]{postId, version.creator()} : new Object[]{postId});
         return new Snapshot(version, sample(candidates));
     }
 
-    static List<Entry> sample(List<Entry> rows) {
-        boolean limited = rows.size() > MAX_ENTRIES || rows.stream().mapToInt(r -> r.body().length()).sum() > MAX_CHARS;
-        var selected = new ArrayList<Entry>();
-        var seen = new HashSet<String>();
-        int remaining = MAX_CHARS;
-        for (Entry entry : rows) {
-            if (remaining < entry.body().length()) continue;
-            if (limited) {
-                String normalized = SPACING.matcher(entry.body().strip()).replaceAll(" ").toLowerCase(Locale.ROOT);
-                if (!seen.add(entry.isAuthor() + ":" + normalized)) continue;
-            }
-            selected.add(entry);
-            remaining -= entry.body().length();
-            if (selected.size() == MAX_ENTRIES) break;
+    // A hot read checks at most forty bodies, not the full discussion. Protect against
+    // replacement or redaction of a sampled row even if count and latest ID didn't move.
+    boolean matches(Snapshot snapshot) {
+        if (snapshot.entries().isEmpty()) return true;
+        var expected = new HashMap<String, Entry>();
+        var args = new ArrayList<Long>();
+        args.add(snapshot.version().postId());
+        for (Entry e : snapshot.entries()) {
+            expected.put(e.id(), e);
+            args.add(Long.parseLong(e.id()));
         }
-        // Comments are inserted under the article lock. Restore reply order for the model.
-        selected.sort(Comparator.comparingLong(row -> Long.parseLong(row.id())));
-        return List.copyOf(selected);
+        String marks = String.join(",", Collections.nCopies(expected.size(), "?"));
+        var actual = jdbc.query("SELECT id, COALESCE(root_id, id), parent_id, author_id, body " +
+                VISIBLE + " AND id IN (" + marks + ")", (rs, row) -> {
+            var e = expected.get(rs.getString(1));
+            return e != null && e.rootId().equals(rs.getString(2))
+                    && java.util.Objects.equals(e.parentId(), rs.getString(3))
+                    && e.isAuthor() == (rs.getLong(4) == snapshot.version().creator())
+                    && e.body().equals(rs.getString(5));
+        }, args.toArray());
+        return actual.size() == expected.size() && !actual.contains(false);
+    }
+
+    static List<Entry> sample(List<Entry> rows) {
+        return DiscussionSelector.select(rows);
     }
 }

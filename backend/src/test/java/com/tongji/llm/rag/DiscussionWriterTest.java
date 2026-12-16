@@ -119,4 +119,43 @@ class DiscussionWriterTest {
                 {"points":[{"kind":"%s","text":"讨论了借还顺序。","sources":[{"id":"%s","quote":"%s"}]}]}
                 """.formatted(kind, id, quote);
     }
+
+    @Test
+    void assignsLocalNumbersAndKeepsTheExactLateUnicodeQuoteWithTheOriginalRole() throws Exception {
+        var longBody = "🚲".repeat(120) + "今年改在西门领取。";
+        var entries = List.of(new Entry("981975907086410733", "981975907086410733", null, true, longBody),
+                new Entry("981975907086410734", "981975907086410733", "981975907086410733", false, "在哪取？"));
+        var request = mock(ChatClient.ChatClientRequestSpec.class, org.mockito.Mockito.RETURNS_SELF);
+        var response = mock(ChatClient.StreamResponseSpec.class);
+        when(client.prompt()).thenReturn(request);
+        when(request.stream()).thenReturn(response);
+        when(response.content()).thenReturn(Flux.just("""
+                {"points":[{"kind":"author","text":"今年去西门。","a":2}]}
+                """));
+        var result = writer.summarize(entries);
+        assertEquals(List.of(new Source(entries.getFirst().id(), "今年改在西门领取。", true)), result.getFirst().sources());
+        var payload = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(request).user(payload.capture());
+        assertFalse(payload.getValue().contains(entries.getFirst().id()));
+        var messages = json.readTree(payload.getValue()).get("comments");
+        assertEquals(3, messages.size());
+        assertEquals(1, messages.get(2).get("parent").asInt());
+        assertEquals("🚲".repeat(120), messages.get(0).get("body").asText());
+    }
+
+    @Test
+    void numberedReferencesMustMatchRoleAndUseSeparateCommentsForContrasts() {
+        var entries = List.of(new Entry("31", "31", null, false, "甲".repeat(121)), author);
+        var request = mock(ChatClient.ChatClientRequestSpec.class, org.mockito.Mockito.RETURNS_SELF);
+        var response = mock(ChatClient.StreamResponseSpec.class);
+        when(client.prompt()).thenReturn(request);
+        when(request.stream()).thenReturn(response);
+        for (String fields : List.of("\"kind\":\"reader\",\"a\":3", "\"kind\":\"reader\",\"a\":0",
+                "\"kind\":\"author\",\"a\":2", "\"kind\":\"contrast\",\"a\":1,\"b\":2",
+                "\"kind\":\"contrast\",\"a\":1", "\"kind\":\"reader\",\"a\":1,\"c\":2",
+                "\"kind\":\"reader\",\"a\":1.0", "\"kind\":\"reader\",\"a\":999999999999")) {
+            when(response.content()).thenReturn(Flux.just("{\"points\":[{\"text\":\"不同说法\"," + fields + "}]}"));
+            assertTrue(writer.summarize(entries).isEmpty(), fields);
+        }
+    }
 }

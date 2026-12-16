@@ -24,6 +24,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -535,4 +536,53 @@ class CommentStoreTest {
 
     @EnableTransactionManagement(proxyTargetClass = true)
     static class TransactionConfig {}
+
+    @Test
+    void selectionKeepsAnUnmarkedExceptionWithItsOwnParentInsteadOfFillingSlotsWithCopies() {
+        for (int place : List.of(3, 527, 1997)) {
+            var entries = new ArrayList<Entry>();
+            for (int i = 1; i <= 2000; i++) {
+                String id = Integer.toString(i);
+                String parent = Integer.toString(place - 1);
+                if (i == place) entries.add(new Entry(id, parent, parent, false, "晚上的接驳站临时关了，请绕到北门。"));
+                else if (i == place - 1) entries.add(new Entry(id, id, null, false, "返程在哪儿坐车？"));
+                else if (i == 19) entries.add(new Entry(id, id, null, true, "更新，只限周日。"));
+                else entries.add(new Entry(id, id, null, false, "坐车比步行方便。"));
+            }
+            var kept = DiscussionStore.sample(entries);
+            assertTrue(kept.stream().map(Entry::id).toList().containsAll(
+                    List.of(Integer.toString(place), Integer.toString(place - 1), "19")));
+            assertEquals(1, kept.stream().filter(e -> e.body().equals("坐车比步行方便。")).count());
+            assertEquals(kept, DiscussionStore.sample(entries));
+        }
+    }
+
+    @Test
+    void overflowQueryRetainsEarlyAuthorAndRecentHumanWhileReportingFullSize() {
+        jdbc.update("""
+                INSERT INTO knowpost_comment(post_id, author_id, request_id, body, created_at_ms)
+                SELECT ?, CASE WHEN x=3 THEN 1 ELSE 2 END, LPAD(CAST(x AS VARCHAR),32,'0'),
+                CASE WHEN x=3 THEN '改到周六上午。' WHEN x=10051 THEN '门口有一段台阶。'
+                     ELSE '路上有树荫。' END, x FROM SYSTEM_RANGE(1,10051)
+                """, POST);
+        var snapshot = discussion.read(POST);
+        assertEquals(10051, snapshot.version().total());
+        assertTrue(snapshot.entries().stream().anyMatch(Entry::isAuthor));
+        assertTrue(snapshot.entries().stream().anyMatch(e -> e.body().contains("台阶")));
+        assertTrue(discussion.matches(snapshot));
+        assertTrue(snapshot.entries().size() <= 40);
+    }
+
+    @Test
+    void rechecksCachedQuotesEvenIfARedactionDidNotChangeTheThreadCounters() {
+        Comment reader = create(POST, 2, null, "之前的原话");
+        create(POST, 1, null, "另一条补充");
+        var before = summaries.summarize(POST);
+        assertSame(before, summaries.summarize(POST));
+        jdbc.update("UPDATE knowpost_comment SET body='新内容' WHERE id=?", id(reader));
+        var refreshed = summaries.summarize(POST);
+        assertNotSame(before, refreshed);
+        assertTrue(refreshed.points().stream().flatMap(point -> point.sources().stream())
+                .anyMatch(source -> source.quote().equals("新内容")));
+    }
 }
