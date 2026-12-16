@@ -2,7 +2,7 @@
 
 [12,928 篇本地语料与核心 500 篇](../../tools/corpus/README.md) · [2,662 篇时的三版检索对照](retrieval-comparison.md)
 
-[接下来怎样评测用户体验](user-evaluation.md) · [真人任务卡与 12 个回放场景](evaluation-cards.md) · [已经做过的验证](evaluation.md)
+[首轮读者任务实测](reader-baseline-20261216.md) · [体验评测计划](user-evaluation.md) · [真人任务卡与 12 个回放场景](evaluation-cards.md) · [已经做过的验证](evaluation.md)
 
 [长文检索和批量总结的实现、测试与部署说明](scale-and-rag.md) · [36 篇原文和 383 道题的离线对照](scale-pilot/README.md)
 
