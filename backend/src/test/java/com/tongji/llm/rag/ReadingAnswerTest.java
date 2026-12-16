@@ -129,7 +129,7 @@ class ReadingAnswerTest {
         allow();
         String body = "填充".repeat(4300) + "\n\n真实句子";
         when(reader.read("url", SHA)).thenReturn(body);
-        when(index.ensureCurrentIndex(17)).thenReturn(true);
+        when(index.readyForReading(17L, SHA)).thenReturn(true);
         when(vectors.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(
                 new Document("伪造句子", Map.of("postId", "17", "contentSha256", SHA,
                         "ragSchema", RagIndexService.SCHEMA)),
@@ -141,12 +141,31 @@ class ReadingAnswerTest {
     }
 
     @Test
+    void slowReadinessCannotHoldTheReaderOrBuildAnIndex() {
+        allow();
+        String quote = "自助柜需要现场取号。";
+        String body = "其他材料。".repeat(2200) + "\n\n" + quote;
+        when(reader.read("url", SHA)).thenReturn(body);
+        when(index.readyForReading(17, SHA)).thenAnswer(call -> {
+            Thread.sleep(8000);
+            return false;
+        });
+        generate(Flux.just("{\"block\":1,\"text\":\"先取号\",\"quote\":\"" + quote + "\"}"));
+        var events = service.answer(17, "自助柜要取号吗？", null, 5, 1024)
+                .collectList().block(Duration.ofSeconds(4));
+        assertEquals(new ReadingEvent("claim", "先取号", quote, 3, 3), events.get(1));
+        verify(index).readyForReading(17, SHA);
+        verify(index, never()).ensureCurrentIndex(anyLong());
+        verifyNoInteractions(vectors);
+    }
+
+    @Test
     void vectorFailureStillAnswersWithLateVerifiedEvidence() {
         allow();
         String quote = "占位符默认是半透明或浅灰色。";
         String body = "无关材料".repeat(10_000) + "\n\n" + quote;
         when(reader.read("url", SHA)).thenReturn(body);
-        when(index.ensureCurrentIndex(17L)).thenReturn(true);
+        when(index.readyForReading(17L, SHA)).thenReturn(true);
         when(vectors.similaritySearch(any(SearchRequest.class))).thenThrow(new IllegalStateException());
         generate(Flux.just("{\"block\":1,\"text\":\"通常是浅灰色\",\"quote\":\"" + quote + "\"}"));
         var events = service.answer(17L, "占位符默认是什么颜色？",

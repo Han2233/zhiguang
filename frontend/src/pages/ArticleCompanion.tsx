@@ -71,7 +71,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
   const returnTo = useRef<HTMLButtonElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const loading = answer?.phase === "loading";
-  const excerptsOnly = source.length > 8000 && source.replace(/\r\n/g, "\n").length > 8000;
+  const isLongArticle = source.length > 8000 && source.replace(/\r\n/g, "\n").length > 8000;
 
   function forgetSource() {
     locateRun.current?.abort();
@@ -358,9 +358,9 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
       <ChatHeading id="companion-title" title="文章伴读">
         <div className={styles.tools}>
           <button type="button" className={styles.quickAsk} disabled={loading || opening}
-            title={focus ? "解释这段引用" : excerptsOnly ? "长文仅读取相关选段" : "总结本文要点"}
-            onClick={() => void ask(focus ? "这是什么意思？" : excerptsOnly ? "选段中的要点是什么？" : "这篇文章的要点是什么？")}>
-            {focus ? "解释一下" : excerptsOnly ? "读选段" : "读这篇"}
+            title={focus ? "解释这段引用" : isLongArticle ? "根据文章关键段落概括要点" : "总结本文要点"}
+            onClick={() => void ask(focus ? "这是什么意思？" : isLongArticle ? "请概括这篇文章的核心内容，保留重要条件和结尾的补充。" : "这篇文章的要点是什么？")}>
+            {focus ? "解释一下" : "读这篇"}
           </button>
           <ChatBookmark accessToken={accessToken} postId={id} bookmark={bookmark} setBookmark={setBookmark}
             count={history.length + (answer?.phase === "done" ? 1 : 0)} disabled={loading || opening}
@@ -402,7 +402,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
       {opening && <p role="status" className={chat.restore}>正在核对原文…</p>}
       {openError && <p role="alert" className={chat.restore}>{openError}</p>}
       <ChatComposer id="article-question" inputRef={inputRef} draft={draft} setDraft={setDraft}
-        placeholder={focus?.kind === "comment" ? "问问这条评论…" : focus ? "问问这段话…" : excerptsOnly ? "问问相关选段…" : "问问这篇文章…"}
+        placeholder={focus?.kind === "comment" ? "问问这条评论…" : focus ? "问问这段话…" : "问问这篇文章…"}
         busy={loading || opening} onSubmit={() => void ask(draft)} onStop={loading ? stop : undefined}>
         {focus && <ReadingReference focus={focus} open={button => void visitFocus(focus, button)} remove={() => attach()} />}
       </ChatComposer>

@@ -122,7 +122,7 @@ class RagPipelineTest {
         String fifth = json.writeValueAsString(Map.of("text", "再核对第五条。", "block", 5, "quote", lines.get(14)));
         when(stream.content()).thenReturn(Flux.just(first + "\n", fifth + "\n"));
         var index = mock(RagIndexService.class);
-        when(index.ensureCurrentIndex(17L)).thenReturn(true);
+        when(index.readyForReading(17L, hash)).thenReturn(true);
         var query = new RagQueryService(vectors, chat, index, posts, revisions, reader, json, mock(PrivateCommentSource.class));
         var events = query.answer(17, "主题", hash, 5, 1024).collectList().block();
         assertNotNull(events);

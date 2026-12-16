@@ -1,83 +1,127 @@
 package com.tongji.llm.rag;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 final class ReadingRetrieval {
     private static final int WINDOW = 1000;
+    private static final int DETAIL_WINDOW = 480;
     private static final Pattern HEADING = Pattern.compile("^#{1,6}\\s");
-
-    private static final Pattern OVERVIEW_WORDS = Pattern.compile(
-            "整篇|全文|文章|知文|正文|内容|要点|重点|核心|主题|主要|大意|关键|这篇|文中|里面|一下");
+    private static final Pattern OVERVIEW = Pattern.compile(
+            "概述|提炼|归纳|摘要|大意|要点|讲了(?:啥|什么)|说了(?:啥|什么)|"
+                    + "(?:[一二三四五几\\d]点|[一二三几\\d]句(?:话)?).{0,5}(?:讲|说|读懂|介绍|复述)|"
+                    + "(?:整篇|全文|这篇).{0,12}(?:讲讲|复述|转述|重点|核心|主线)");
+    private static final Pattern QUESTION_FRAMING = Pattern.compile(
+            "整篇|全文|文章|知文|正文|内容|要点|重点|核心|主题|主要|大意|关键|这篇|文中|里面|一下|"
+                    + "作者|分别|一个|哪个|请问|的地方|希望|如果|时候|怎么|想问|附近|问题|朋友|可以|还是|比较|以及|并且");
 
     record Summary(List<ReadingPassage> passages, boolean partial) {}
-    private record Match(ReadingPassage passage, double score) {}
 
     private ReadingRetrieval() {}
 
+    static boolean isSummary(String query) {
+        return CommunityRanker.isSummary(query) || OVERVIEW.matcher(query).find();
+    }
+
+    // Keep the actual heading, lead and nearby short paragraphs together. Never join
+    // non-adjacent spans or insert synthetic text into a block that can become a quote.
     static List<ReadingPassage> windows(String body) {
-        var result = new ArrayList<ReadingPassage>();
-        ReadingPassage.windows(body, WINDOW, (offset, passage) -> result.add(passage));
-        return result;
+        var blocks = new ArrayList<ReadingPassage>();
+        var offsets = new ArrayList<Integer>();
+        ReadingPassage.windows(body, WINDOW, (offset, p) -> {
+            int end = offset + p.text().length();
+            if (!blocks.isEmpty() && !HEADING.matcher(p.text()).find() && end - offsets.getLast() <= WINDOW) {
+                var previous = blocks.getLast();
+                blocks.set(blocks.size() - 1, new ReadingPassage(previous.line(), body.substring(offsets.getLast(), end)));
+            } else {
+                offsets.add(offset);
+                blocks.add(p);
+            }
+        });
+        return blocks;
+    }
+
+    private static String topic(String query) {
+        String topic = QUESTION_FRAMING.matcher(CommunityRanker.topic(query)).replaceAll(" ").strip();
+        return topic.isBlank() && !isSummary(query) ? query.strip() : topic;
     }
 
     static List<ReadingPassage> facts(String body, String query, List<ReadingPassage> vectors, int limit) {
-        var scorer = CommunityRanker.passageScorer(CommunityRanker.topic(query));
-        var lexical = windows(body).stream()
-                .map(p -> new Match(p, scorer.applyAsDouble(p.text())))
-                .filter(match -> match.score() > 0)
-                .sorted(Comparator.comparingDouble(Match::score).reversed())
-                .limit(limit).map(Match::passage).toList();
+        var blocks = new ArrayList<ReadingPassage>();
+        var offsets = new ArrayList<Integer>();
+        ReadingPassage.windows(body, DETAIL_WINDOW, (offset, passage) -> {
+            blocks.add(passage);
+            offsets.add(offset);
+        });
+        var contexts = new ArrayList<ReadingPassage>();
+        for (int i = 0; i < blocks.size(); i++) contexts.add(expand(body, blocks, offsets, i));
+        var ranked = ReadingCoverage.rank(blocks, contexts, topic(query), limit * 2);
         var result = new ArrayList<ReadingPassage>();
-        for (int i = 0; i < Math.max(lexical.size(), vectors.size()) && result.size() < limit; i++) {
-            if (i < lexical.size()) include(result, lexical.get(i), limit);
-            if (i < vectors.size()) include(result, vectors.get(i), limit);
+        // Reserve the majority of the budget for distinct literal constraints. A validated
+        // semantic hit can recover paraphrases even when none of the words are shared.
+        int v = 0;
+        for (int i = 0; i < ranked.size() && result.size() < limit; i++) {
+            include(result, contexts.get(ranked.get(i)), limit);
+            if (i % 2 == 1 && v < vectors.size()) include(result, vectors.get(v++), limit);
         }
+        while (v < vectors.size() && result.size() < limit) include(result, vectors.get(v++), limit);
         return List.copyOf(result);
+    }
+
+    private static ReadingPassage expand(String body, List<ReadingPassage> blocks, List<Integer> offsets, int index) {
+        int first = index;
+        int start = offsets.get(index), end = start + blocks.get(index).text().length();
+        if (index + 1 < blocks.size() && !HEADING.matcher(blocks.get(index + 1).text()).find()) {
+            end = offsets.get(index + 1) + blocks.get(index + 1).text().length();
+        }
+        if (index > 0 && !HEADING.matcher(blocks.get(index).text()).find() && end - offsets.get(index - 1) <= WINDOW) {
+            first--;
+            start = offsets.get(first);
+        }
+        if (end - start > WINDOW) return blocks.get(index);
+        return new ReadingPassage(blocks.get(first).line(), body.substring(start, end));
     }
 
     private static void include(List<ReadingPassage> result, ReadingPassage candidate, int limit) {
         if (result.size() == limit) return;
-        if (result.stream().anyMatch(p -> p.line() == candidate.line()
-                && (p.text().contains(candidate.text()) || candidate.text().contains(p.text())))) return;
+        if (result.stream().anyMatch(p -> p.text().contains(candidate.text())
+                || candidate.text().contains(p.text()))) return;
         result.add(candidate);
     }
 
     static Summary summary(String body, String query) {
-        List<ReadingPassage> windows = windows(body);
+        var blocks = windows(body);
         int limit = 8;
-        if (windows.size() <= limit) return new Summary(windows, false);
-        var chapters = new ArrayList<Integer>();
-        chapters.add(0);
-        for (int i = 1; i < windows.size(); i++) {
-            if (HEADING.matcher(windows.get(i).text()).find()) chapters.add(i);
-        }
-        // Include the beginning and end of the document. In between, spread evidence across headings
-        // when there are enough, and fall back to the original order for unstructured prose.
+        if (blocks.size() <= limit) return new Summary(blocks, false);
         var picked = new TreeSet<Integer>();
+        int last = blocks.size() - 1;
         picked.add(0);
-        picked.add(windows.size() - 1);
-        String topic = OVERVIEW_WORDS.matcher(CommunityRanker.topic(query)).replaceAll(" ");
-        var scorer = CommunityRanker.passageScorer(topic);
-        var relevant = new ArrayList<Integer>();
-        double[] scores = new double[windows.size()];
-        for (int i = 1; i < windows.size() - 1; i++) {
-            scores[i] = scorer.applyAsDouble(windows.get(i).text());
-            if (scores[i] > 0) relevant.add(i);
+        picked.add(last);
+        // Mix targeted evidence with structural coverage. Keep the resulting blocks in reading order.
+        for (int i : ReadingCoverage.rank(blocks, blocks, topic(query), 5)) {
+            if (picked.size() == 5) break;
+            picked.add(i);
         }
-        relevant.sort(Comparator.<Integer>comparingDouble(i -> scores[i]).reversed());
-        int topicSlots = Math.min(2, relevant.size());
-        picked.addAll(relevant.subList(0, topicSlots));
-        int chapterSlots = Math.min(limit - 2 - topicSlots, chapters.size() - 1);
-        for (int j = 1; j <= chapterSlots; j++) {
-            picked.add(chapters.get(j * (chapters.size() - 1) / chapterSlots));
+        var chapters = new ArrayList<Integer>();
+        for (int i = 1; i < last; i++) {
+            if (!picked.contains(i) && HEADING.matcher(blocks.get(i).text()).find()) chapters.add(i);
         }
-        for (int j = 1; j < limit - 1 && picked.size() < limit; j++) {
-            picked.add(j * (windows.size() - 1) / (limit - 1));
+        int slots = Math.min(limit - picked.size(), chapters.size());
+        for (int j = 0; j < slots; j++) picked.add(chapters.get((2 * j + 1) * chapters.size() / (2 * slots)));
+        // Fill the largest remaining gaps, including in unstructured articles without headings.
+        while (picked.size() < limit) {
+            int gap = 0, start = 0, previous = 0;
+            for (int i : picked) {
+                if (i - previous > gap) {
+                    gap = i - previous;
+                    start = previous;
+                }
+                previous = i;
+            }
+            picked.add(start + gap / 2);
         }
-        return new Summary(picked.stream().map(windows::get).toList(), true);
+        return new Summary(picked.stream().map(blocks::get).toList(), true);
     }
 }

@@ -49,6 +49,16 @@ class RagIndexHealthTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void missingOrStaleIndexIsReadOnlyDuringQuestions() throws Exception {
+        when(es.search(any(Function.class), eq(Map.class))).thenReturn(counted(1), counted(2));
+        assertFalse(service.readyForReading(17, sha));
+        assertTrue(service.readyForReading(17, sha));
+        verifyNoInteractions(mapper, reader, vectors);
+        verify(indices, never()).refresh(any(Function.class));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void partialVersionIsRebuiltAndReadinessRequiresTheCompleteCount() throws Exception {
         when(es.search(any(Function.class), eq(Map.class))).thenReturn(counted(1), counted(2));
         assertTrue(service.ensureCurrentIndex(17));

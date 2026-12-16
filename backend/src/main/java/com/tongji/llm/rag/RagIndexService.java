@@ -53,7 +53,7 @@ public class RagIndexService {
 
     private final Scheduler warmups = Schedulers.newBoundedElastic(2, 64, "rag-preindex", 30, true);
 
-    /** Best effort only. A later long-article question also checks and repairs a missing version. */
+    /** Best effort only. Missing versions can still be rebuilt by the reindex job. */
     public void preIndexAfterCommit(long postId) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             scheduleWarmup(postId);
@@ -77,13 +77,22 @@ public class RagIndexService {
                 }
             });
         } catch (RejectedExecutionException busy) {
-            log.debug("Deferring pre-index for post {} until requested", postId);
+            log.debug("Skipping pre-index for post {} because the queue is full", postId);
         }
     }
 
     @PreDestroy
     void close() {
         warmups.dispose();
+    }
+
+    // Retain the method descriptor used by earlier publish/update clients.
+    public void ensureIndexed(long postId) {
+        ensureCurrentIndex(postId);
+    }
+
+    boolean readyForReading(long postId, String sha) {
+        return indexHealth(postId, sha, null) == IndexHealth.COMPLETE;
     }
 
     boolean ensureCurrentIndex(long postId) {
