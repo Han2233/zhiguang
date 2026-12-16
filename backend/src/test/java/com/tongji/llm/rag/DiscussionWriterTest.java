@@ -173,6 +173,7 @@ class DiscussionWriterTest {
         writer.summarize(entries.stream().map(e -> new Entry(e.id(), e.rootId(), null, false, e.body())).toList());
         var system = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(request, org.mockito.Mockito.times(3)).system(system.capture());
+        assertTrue(system.getAllValues().stream().allMatch(prompt -> prompt.contains("最多四点")));
         assertEquals(system.getAllValues().get(1), system.getAllValues().get(2));
         assertFalse(system.getAllValues().get(0).equals(system.getAllValues().get(1)));
     }
