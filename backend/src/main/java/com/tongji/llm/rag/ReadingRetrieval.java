@@ -1,6 +1,7 @@
 package com.tongji.llm.rag;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -9,6 +10,8 @@ final class ReadingRetrieval {
     private static final int WINDOW = 1000;
     private static final int DETAIL_WINDOW = 480;
     private static final Pattern HEADING = Pattern.compile("^#{1,6}\\s");
+    private static final Pattern START = Pattern.compile("开头|开篇|文首|导语|前言|引言|文章一开始");
+    private static final Pattern END = Pattern.compile("结尾|文末|最后一|收尾|末尾|尾声");
     private static final Pattern OVERVIEW = Pattern.compile(
             "概述|提炼|归纳|摘要|大意|要点|讲了(?:啥|什么)|说了(?:啥|什么)|"
                     + "(?:[一二三四五几\\d]点|[一二三几\\d]句(?:话)?).{0,5}(?:讲|说|读懂|介绍|复述)|"
@@ -49,6 +52,46 @@ final class ReadingRetrieval {
     }
 
     static List<ReadingPassage> facts(String body, String query, List<ReadingPassage> vectors, int limit) {
+        // Keep the original paragraph scorer as an independent signal. Exact fragments can
+        // survive even when an entity has a different spelling from the surrounding text.
+        var result = new ArrayList<ReadingPassage>();
+        if (body.isBlank()) return List.of();
+        var contextual = contextualFacts(body, query, vectors, limit);
+        int primary = (2 * limit + 1) / 3;
+        for (var p : contextual) include(result, p, primary);
+        if (result.size() == limit) return List.copyOf(result);
+
+        // A heading-only first paragraph or a source footer is a poor positional anchor.
+        // Use a full boundary window and retain the original line number, even for a mid-line cut.
+        if (START.matcher(query).find()) {
+            int end = Math.min(WINDOW, body.length());
+            if (end > 0 && Character.isHighSurrogate(body.charAt(end - 1))) end--;
+            if (end > 0) include(result, new ReadingPassage(1, body.substring(0, end)), limit);
+        }
+        if (END.matcher(query).find() && !body.isEmpty()) {
+            int start = Math.max(0, body.length() - WINDOW);
+            if (Character.isLowSurrogate(body.charAt(start))) start++;
+            int line = 1;
+            for (int i = 0; i < start; i++) if (body.charAt(i) == '\n') line++;
+            include(result, new ReadingPassage(line, body.substring(start)), limit);
+        }
+        var scorer = CommunityRanker.passageScorer(CommunityRanker.topic(query));
+        record Hit(ReadingPassage passage, double score) {}
+        var literal = new ArrayList<Hit>();
+        ReadingPassage.windows(body, WINDOW, (offset, passage) -> {
+            double score = scorer.applyAsDouble(passage.text());
+            if (score > 0) literal.add(new Hit(passage, score));
+        });
+        literal.sort(Comparator.comparingDouble(Hit::score).reversed());
+        for (var hit : literal) {
+            if (result.size() == limit) break;
+            include(result, hit.passage(), limit);
+        }
+        for (var p : contextual) include(result, p, limit);
+        return List.copyOf(result);
+    }
+
+    private static List<ReadingPassage> contextualFacts(String body, String query, List<ReadingPassage> vectors, int limit) {
         var blocks = new ArrayList<ReadingPassage>();
         var offsets = new ArrayList<Integer>();
         ReadingPassage.windows(body, DETAIL_WINDOW, (offset, passage) -> {
@@ -86,8 +129,7 @@ final class ReadingRetrieval {
 
     private static void include(List<ReadingPassage> result, ReadingPassage candidate, int limit) {
         if (result.size() == limit) return;
-        if (result.stream().anyMatch(p -> p.text().contains(candidate.text())
-                || candidate.text().contains(p.text()))) return;
+        if (result.stream().anyMatch(p -> p.text().contains(candidate.text()))) return;
         result.add(candidate);
     }
 

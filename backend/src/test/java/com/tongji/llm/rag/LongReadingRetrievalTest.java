@@ -58,6 +58,18 @@ class LongReadingRetrievalTest {
     }
 
     @Test
+    void questionAboutBothEndsKeepsTheOpeningAndTheLastConditionWithAccurateLines() {
+        String body = "# 导览\n\n## 序\n\n开馆需先领手环。\n\n" + "到馆后各项行程安排。\n\n".repeat(1200)
+                + "离开时交回手环。\n\n## 来源\n\n整理说明";
+        var blocks = ReadingRetrieval.facts(body, "开头和结尾各交代了什么？行程怎么安排？", List.of(), 8);
+        assertTrue(blocks.size() <= 8);
+        assertTrue(blocks.stream().mapToInt(p -> p.text().length()).sum() <= 8000);
+        assertTrue(blocks.stream().anyMatch(p -> p.text().contains("开馆需先领手环")));
+        var ending = blocks.stream().filter(p -> p.text().contains("离开时交回手环")).findFirst().orElseThrow();
+        assertEquals(2407, ending.cite("交还", "离开时交回手环").line());
+    }
+
+    @Test
     void semanticFallbackStillWorksWhenThereIsNoWordOverlap() {
         var semantic = new ReadingPassage(3, "来自别处的经验难以直接照搬。");
         assertEquals(List.of(semantic), ReadingRetrieval.facts("段落\n\n" + semantic.text(),

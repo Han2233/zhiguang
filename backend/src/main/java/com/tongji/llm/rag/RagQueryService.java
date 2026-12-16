@@ -103,7 +103,7 @@ public class RagQueryService {
 
     public Flux<ReadingEvent> answerForReader(long id, String question, String pageSha, boolean streamText,
                                               List<String> previousQuestions, ReadingFocus focus) {
-        return request(id, question, pageSha, 5, new Budget(2048, 4096), streamText, previousQuestions, focus);
+        return request(id, question, pageSha, 8, new Budget(2048, 4096), streamText, previousQuestions, focus);
     }
 
     private Flux<ReadingEvent> request(long id, String question, String pageSha, int topK, Budget budget,
@@ -201,7 +201,7 @@ public class RagQueryService {
             system += """
                     这是长文的相关片段。先看清读者问了几件事，按提问顺序逐项回答。比较时把各自的名字和条件配对。
                     每项引用能核实关键条件的原话，不要只引地名、标题或背景。保留影响选择的时间、限制和例外。
-                    直接说答案，不添加无关信息，不要把片段中没看到的事断言为全文没有。
+                    繁简体和不同拼法可能指同一件事，引文要保留原字形。只答问到的部分，不要把片段中没看到的事断言为全文没有。
                     """;
         }
         if (focus instanceof ReadingFocus.Selection) {
