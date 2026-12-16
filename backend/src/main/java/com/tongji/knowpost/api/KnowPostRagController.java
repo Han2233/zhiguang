@@ -34,7 +34,7 @@ public class KnowPostRagController {
             consumes = MediaType.APPLICATION_JSON_VALUE)
     public Flux<ReadingEvent> answer(@PathVariable("id") long id, @Valid @RequestBody ReadingRequest body,
                                      @RequestParam(name = "streamText", defaultValue = "false") boolean streamText) {
-        return ragQueryService.answer(id, body.question(), body.contentSha256(), 5, 2048, streamText,
+        return ragQueryService.answerForReader(id, body.question(), body.contentSha256(), streamText,
                 body.previousQuestions() == null ? List.of() : body.previousQuestions(), ReadingFocus.parse(body.focus()));
     }
 

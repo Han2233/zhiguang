@@ -91,10 +91,27 @@ public class RagQueryService {
 
     public Flux<ReadingEvent> answer(long id, String question, String pageSha, int topK, int maxTokens,
                                      boolean streamText, List<String> previousQuestions, ReadingFocus focus) {
+        if (maxTokens < 1 || maxTokens > 2048) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请检查问题和请求范围");
+        }
+        return request(id, question, pageSha, topK, new Budget(maxTokens, maxTokens), streamText, previousQuestions, focus);
+    }
+
+    // DeepSeek counts reasoning in the output budget. Give long overviews headroom
+    // without changing explicit caller limits or the three verified statements shown to readers.
+    private record Budget(int standard, int longOverview) {}
+
+    public Flux<ReadingEvent> answerForReader(long id, String question, String pageSha, boolean streamText,
+                                              List<String> previousQuestions, ReadingFocus focus) {
+        return request(id, question, pageSha, 5, new Budget(2048, 4096), streamText, previousQuestions, focus);
+    }
+
+    private Flux<ReadingEvent> request(long id, String question, String pageSha, int topK, Budget budget,
+                                       boolean streamText, List<String> previousQuestions, ReadingFocus focus) {
         if (id <= 0 || question == null || question.isBlank() || question.length() > 400
                 || previousQuestions == null || previousQuestions.size() > 3
                 || previousQuestions.stream().anyMatch(q -> q == null || q.isBlank() || q.length() > 400)
-                || topK < 1 || topK > 8 || maxTokens < 1 || maxTokens > 2048) {
+                || topK < 1 || topK > 8) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请检查问题和请求范围");
         }
         List<String> history = previousQuestions.stream().map(String::strip).toList();
@@ -102,7 +119,7 @@ public class RagQueryService {
             if (!enabled) return Flux.just(ReadingEvent.message("error", "伴读暂时关闭，仍可阅读原文。"));
             if (!slots.tryAcquire()) return Flux.just(ReadingEvent.message("error", "同时提问的人较多，请稍后再试。"));
             return Flux.just(ReadingEvent.message("progress", "正在核对原文…"))
-                    .concatWith(Flux.defer(() -> prepare(id, question.strip(), pageSha, topK, maxTokens, streamText, history, focus))
+                    .concatWith(Flux.defer(() -> prepare(id, question.strip(), pageSha, topK, budget, streamText, history, focus))
                             .subscribeOn(Schedulers.boundedElastic()))
                     .concatWithValues(ReadingEvent.message("done", null))
                     .timeout(Duration.ofSeconds(40))
@@ -119,7 +136,7 @@ public class RagQueryService {
         });
     }
 
-    private Flux<ReadingEvent> prepare(long id, String question, String pageSha, int topK, int maxTokens,
+    private Flux<ReadingEvent> prepare(long id, String question, String pageSha, int topK, Budget budget,
                                        boolean streamText, List<String> history, ReadingFocus focus) {
         KnowPostSource source = current(id);
         String sha = source.contentSha256();
@@ -201,7 +218,8 @@ public class RagQueryService {
                     """;
         }
         Flux<String> tokens = chatClient.prompt().system(system).user(prompt)
-                .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(maxTokens).build())
+                .options(DeepSeekChatOptions.builder().model(model).temperature(0.2)
+                        .maxTokens(summary == null ? budget.standard() : budget.longOverview()).build())
                 .stream().content();
         Flux<ReadingEvent> answer = new ReadingClaims(json, supplied).decode(ClaimLines.modelFrames(tokens, streamText), streamText, !requireSources)
                 .concatMap(event -> Mono.fromCallable(() -> {

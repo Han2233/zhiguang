@@ -141,6 +141,20 @@ class ReadingAnswerTest {
     }
 
     @Test
+    void onlyTheSiteLongOverviewGetsExtraReasoningBudget() {
+        allow();
+        String longText = "展览门票请保留。".repeat(1600);
+        when(reader.read("url", SHA)).thenReturn(longText, longText, BODY);
+        var request = generate(Flux.just("{\"insufficient\":true}"));
+        service.answerForReader(17, "概括全文", null, true, List.of(), null).collectList().block(Duration.ofSeconds(5));
+        service.streamAnswerFlux(17, "概括全文", 5, 512).collectList().block(Duration.ofSeconds(5));
+        service.answerForReader(17, "概括全文", null, true, List.of(), null).collectList().block(Duration.ofSeconds(5));
+        var options = org.mockito.ArgumentCaptor.forClass(org.springframework.ai.deepseek.DeepSeekChatOptions.class);
+        verify(request, times(3)).options(options.capture());
+        assertEquals(List.of(4096, 512, 2048), options.getAllValues().stream().map(o -> o.getMaxTokens()).toList());
+    }
+
+    @Test
     void slowReadinessCannotHoldTheReaderOrBuildAnIndex() {
         allow();
         String quote = "自助柜需要现场取号。";
