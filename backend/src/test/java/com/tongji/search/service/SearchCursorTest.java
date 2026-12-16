@@ -6,6 +6,7 @@ import co.elastic.clients.elasticsearch.core.SearchRequest;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.util.ObjectBuilder;
+import com.tongji.counter.service.CounterService;
 import com.tongji.knowpost.api.dto.FeedItemResponse;
 import com.tongji.search.service.impl.SearchServiceImpl;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,39 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class SearchCursorTest {
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void loadsViewerActionsOnceForThePageAndKeepsIndexedCounts() throws Exception {
+        var es = mock(ElasticsearchClient.class);
+        var counters = mock(CounterService.class);
+        List<Hit<Map>> hits = List.of(
+                Hit.<Map>of(h -> h.index("fixture").id("2").source(
+                        Map.of("content_id", "2", "like_count", 7, "favorite_count", 3))),
+                Hit.<Map>of(h -> h.index("fixture").id("1").source(Map.of("content_id", "1"))),
+                Hit.<Map>of(h -> h.index("fixture").id("no-source")));
+        when(es.search(any(Function.class), eq(Map.class))).thenReturn(
+                SearchResponse.<Map>of(r -> r.took(1).timedOut(false)
+                        .shards(s -> s.total(1).successful(1).failed(0)).hits(h -> h.hits(hits))));
+        when(counters.getViewerActionsBatch("knowpost", List.of("2", "1"), 42L))
+                .thenReturn(Map.of("2", new CounterService.ViewerActions(true, false),
+                        "1", new CounterService.ViewerActions(false, true)));
+
+        var search = new SearchServiceImpl(es, counters);
+        var signedIn = search.search("知识", 20, null, null, 42L).items();
+        assertEquals(List.of("2", "1"), signedIn.stream().map(FeedItemResponse::id).toList());
+        assertTrue(signedIn.get(0).liked());
+        assertFalse(signedIn.get(0).faved());
+        assertFalse(signedIn.get(1).liked());
+        assertTrue(signedIn.get(1).faved());
+        assertEquals(7L, signedIn.get(0).likeCount());
+        assertEquals(3L, signedIn.get(0).favoriteCount());
+
+        var guest = search.search("知识", 20, null, null, null).items();
+        assertTrue(guest.stream().noneMatch(item -> item.liked() || item.faved()));
+        verify(counters).getViewerActionsBatch("knowpost", List.of("2", "1"), 42L);
+        verifyNoMoreInteractions(counters);
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void fiveSortValuesPreserveAdjacentSnowflakeIdsAcrossThreePages() throws Exception {

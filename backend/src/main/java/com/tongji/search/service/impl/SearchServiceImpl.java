@@ -28,6 +28,7 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -113,6 +114,20 @@ public class SearchServiceImpl implements SearchService {
         List<FeedItemResponse> items = new ArrayList<>();
         List<Hit<Map<String, Object>>> hits = resp.hits() == null ? Collections.emptyList() : resp.hits().hits();
 
+        Map<String, CounterService.ViewerActions> actions = Map.of();
+        if (currentUserIdNullable != null) {
+            List<String> ids = hits.stream()
+                    .map(Hit::source)
+                    .filter(Objects::nonNull)
+                    .map(source -> asString(source.get("content_id")))
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
+            if (!ids.isEmpty()) {
+                actions = counterService.getViewerActionsBatch("knowpost", ids, currentUserIdNullable);
+            }
+        }
+
         for (Hit<Map<String, Object>> hit : hits) {
             Map<String, Object> source = hit.source();
             if (source == null) {
@@ -131,10 +146,8 @@ public class SearchServiceImpl implements SearchService {
             String tagJson = asString(source.get("author_tag_json"));
             Long likeCount = asLong(source.get("like_count"));
             Long favoriteCount = asLong(source.get("favorite_count"));
-            Boolean liked = currentUserIdNullable != null
-                    && counterService.isLiked("knowpost", id, currentUserIdNullable);
-            Boolean faved = currentUserIdNullable != null
-                    && counterService.isFaved("knowpost", id, currentUserIdNullable);
+            var viewer = id == null ? CounterService.ViewerActions.NONE
+                    : actions.getOrDefault(id, CounterService.ViewerActions.NONE);
             items.add(new FeedItemResponse(
                     id,
                     title,
@@ -146,8 +159,8 @@ public class SearchServiceImpl implements SearchService {
                     tagJson,
                     likeCount,
                     favoriteCount,
-                    liked,
-                    faved,
+                    viewer.liked(),
+                    viewer.faved(),
                     null));
         }
 
