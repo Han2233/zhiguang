@@ -158,4 +158,22 @@ class DiscussionWriterTest {
             assertTrue(writer.summarize(entries).isEmpty(), fields);
         }
     }
+
+    @Test
+    void fullyReadAndCollapsedConversationsUseTheSmallDiscussionInstructions() {
+        var request = mock(ChatClient.ChatClientRequestSpec.class, org.mockito.Mockito.RETURNS_SELF);
+        var stream = mock(ChatClient.StreamResponseSpec.class);
+        when(client.prompt()).thenReturn(request);
+        when(request.stream()).thenReturn(stream);
+        when(stream.content()).thenReturn(Flux.just("{\"points\":[]}"));
+        var entries = java.util.stream.IntStream.rangeClosed(1, 13)
+                .mapToObj(i -> new Entry("" + i, "" + i, null, false, "参加讨论" + i, "其他讨论")).toList();
+        writer.summarize(entries);
+        writer.summarize(entries.subList(0, 12));
+        writer.summarize(entries.stream().map(e -> new Entry(e.id(), e.rootId(), null, false, e.body())).toList());
+        var system = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(request, org.mockito.Mockito.times(3)).system(system.capture());
+        assertEquals(system.getAllValues().get(1), system.getAllValues().get(2));
+        assertFalse(system.getAllValues().get(0).equals(system.getAllValues().get(1)));
+    }
 }
