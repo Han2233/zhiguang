@@ -31,7 +31,7 @@ class DiscussionSummary {
     record Result(long total, int sampled, String generatedAt, String mode, List<Point> points) {}
 
     Result summarize(long postId) {
-        // Check visibility even on cache hits. Only a cache miss needs to load comment bodies.
+        // Check visibility even on cache hits. Only a miss scans the whole candidate pool.
         Version version = store.version(postId);
         Cached cached = cache.getIfPresent(version);
         if (cached != null) {
