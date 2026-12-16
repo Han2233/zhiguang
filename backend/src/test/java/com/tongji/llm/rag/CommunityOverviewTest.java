@@ -48,9 +48,13 @@ class CommunityOverviewTest {
         var stream = mock(ChatClient.StreamResponseSpec.class);
         when(chat.prompt()).thenReturn(prompt);
         when(prompt.stream()).thenReturn(stream);
-        when(stream.content()).thenReturn(Flux.just("""
+        var draft = Flux.just("""
                 {"text":"注意周末限制。","citations":[{"block":100,"quote":"只在周末运营"}]}
-                """));
+                """);
+        var checked = Flux.just("""
+                {"text":"周末才有这条线。","a":1}
+                """);
+        when(stream.content()).thenReturn(draft, checked, draft, checked);
         return prompt;
     }
 
@@ -69,8 +73,13 @@ class CommunityOverviewTest {
         assertFalse(service.valid(19, done.contextId()));
         assertTrue(service.valid(18, done.contextId()));
         var sent = ArgumentCaptor.forClass(String.class);
-        verify(prompt).user(sent.capture());
-        assertEquals(100, json.readTree(sent.getValue()).get("passages").size());
+        verify(prompt, times(2)).user(sent.capture());
+        assertEquals(100, json.readTree(sent.getAllValues().getFirst()).get("passages").size());
+        var review = json.readTree(sent.getValue()).get("passages");
+        assertEquals(1, review.size());
+        assertEquals("只在周末运营", review.get(0).get("content").asText());
+        assertEquals("周末才有这条线。", claim.text());
+        assertFalse(json.writeValueAsString(events).contains("注意周末限制"));
         var followUp = service.answer(18, "那周一呢", null, done.contextId()).collectList().block(TIMEOUT);
         assertNotNull(followUp);
         assertInstanceOf(Done.class, followUp.getLast());

@@ -41,7 +41,9 @@ class OverviewGroundingTest {
         var stream = mock(ChatClient.StreamResponseSpec.class);
         when(chat.prompt()).thenReturn(request);
         when(request.stream()).thenReturn(stream);
-        when(stream.content()).thenReturn(Flux.just(modelOutput));
+        when(stream.content()).thenReturn(Flux.just(modelOutput), Flux.just("""
+                {"text":"东馆周六开放，西馆周末闭馆。","a":1,"b":2}
+                """));
         return writer.writeOverview("对比两个馆的开放时间", List.of(), evidence(), false)
                 .collectList().block(Duration.ofSeconds(5));
     }
@@ -69,6 +71,24 @@ class OverviewGroundingTest {
         }
         var ordinary = writer.decode(Flux.just("{\"text\":\"周末开放\",\"citations\":[1]}"), evidence()).blockFirst();
         assertEquals("insufficient", ordinary.type());
+    }
+
+    @Test
+    void reviewCannotReferToAnUnselectedSourceOrLeakTheUnreviewedDraft() throws Exception {
+        var request = mock(ChatClient.ChatClientRequestSpec.class, RETURNS_SELF);
+        var stream = mock(ChatClient.StreamResponseSpec.class);
+        when(chat.prompt()).thenReturn(request);
+        when(request.stream()).thenReturn(stream);
+        when(stream.content()).thenReturn(Flux.just("""
+                {"text":"待核对的草稿","a":2}
+                """), Flux.just("""
+                {"text":"引用超出复核范围","a":2}
+                """));
+        var result = writer.writeOverview("开馆时间", List.of(), evidence(), true)
+                .collectList().block(Duration.ofSeconds(5));
+        assertTrue(result.stream().noneMatch(Claim.class::isInstance));
+        assertFalse(json.writeValueAsString(result).contains("待核对的草稿"));
+        assertEquals("insufficient", result.getLast().type());
     }
 
     @Test
