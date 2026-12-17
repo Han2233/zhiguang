@@ -48,6 +48,7 @@ class CommunityWriter {
             你说的每一件事都要能用这一行附的原话直接证明。不要用常识填空，也不要在正文中写编号或链接。
             用户要概览时，从这批文章中挑出最有代表性的两三篇，沿同一个有用的角度串起来。用一个具体的共同点开头，
             然后对比做法或观点，最后点出选择的条件或例外。只说所举的例子，不推测大多数、全部、只有哪些文章怎么说。
+            对具体问题，先把每个对象对应的条件、地点和时间分别对齐。按对象分行。写出限制和例外，不保证旧资料今天仍有效。
             用户有具体问题时，直接回答，别套概括模板。按提问顺序照顾每个对象，写明决定性的限制，分清肯定和否定。
             尤其注意数字所属的对象和例外条件，不说绝对话。需要时提醒读者核实当前情况。有遗漏就指出哪一点暂无法确认。
             请自然地用短句。每行一个重点，40 到 65 个字，最多举两个例子，宁可少说也要有据。只输出 1 至 3 行 JSON，text 在前。
@@ -72,7 +73,7 @@ class CommunityWriter {
         return Flux.defer(() -> {
             var supplied = !overview && AssistantDialogue.independentDefinition(question, previous.questions(),
                     evidence.blocks().stream().map(block -> block.passage().text()).toList())
-                    ? new CommunityEvidence(List.of(), List.of()) : evidence;
+                    ? new CommunityEvidence(List.of(), List.of()) : overview ? evidence : EvidenceSpans.split(evidence);
             String prompt = prompt(question, previous, supplied, overview);
             boolean requireSources = overview || AssistantDialogue.needsSource(question);
             boolean hasSources = !supplied.blocks().isEmpty();
@@ -101,8 +102,10 @@ class CommunityWriter {
             系统已核对文章总数，以下只是其中少数例子。勿讨论篇数、比例或其他文章怎么说。不要提审核、草稿或编号。
             对照每行草稿的原话，用最少的改动去掉找不到依据的例子和泛化。特别核对数字的对象、条件、例外、否定和单位。
             概览请保留多个有代表性的具体例子、对比和适用条件。用简短、有用的话回应用户，别列一串主题。
+            先逐项找出读者问到而草稿漏掉的细节，核对每个对象的限制、所需步骤和办理方式。可以用同一篇的补充片段纠错或补全，并引用它。
+            条件不全不能直接承诺可行。不同服务或时段分开写，保留影响用户判断的时刻和地点。
             具体问题尽量照顾每一个对象，直接给建议。资料不足的部分说清楚哪里需另查，别用常识或旧信息保证现状。
-            每行一个要点，约 60 字。只输出 1 至 3 行 JSON，text 在前。逐行核对本句的所有主张，只引用直接证明本行的片段。
+            每行一个要点，必要时可写到 90 字。只输出 1 至 3 行 JSON，text 在前。逐行核对本句的所有主张，只引用直接证明本行的片段。
             {"text":"一个具体要点。","a":1}
             {"text":"两个例子的异同。","a":3,"b":2}
             a、b、c 是最多三个 block 整数编号，不需要的字段省略。不输出其他字段、链接、数组或代码围栏。
@@ -118,7 +121,7 @@ class CommunityWriter {
                         .map(ref -> refs.computeIfAbsent(ref, key -> refs.size() + 1)).toList())).toList();
         if (draft.isEmpty()) return Flux.fromIterable(events);
 
-        // Re-index only the exact quotes that passed round one, not the rest of those articles.
+        // Keep the numbers of the verified draft quotes stable.
         var selected = new ArrayList<CommunityEvidence.Block>();
         for (var ref : refs.keySet()) {
             var source = original.blocks().stream()
@@ -127,6 +130,9 @@ class CommunityWriter {
                     .findFirst().orElseThrow();
             selected.add(new CommunityEvidence.Block(source.article(), new ReadingPassage(ref.line(), ref.quote()),
                     source.score(), source.section()));
+        }
+        if (!CommunityRanker.isSummary(question)) {
+            supplementReview(original, refs, selected);
         }
         var subset = new CommunityEvidence(original.previews(), List.copyOf(selected));
         var snippets = refs.entrySet().stream().map(e -> new Snippet(e.getValue(), e.getKey().title(),
@@ -143,6 +149,27 @@ class CommunityWriter {
                 .options(DeepSeekChatOptions.builder().model(model).temperature(0.0).maxTokens(1024).build())
                 .stream().content();
         return decode(ClaimLines.modelFrames(tokens, streamText), subset, streamText, false, true);
+    }
+
+    // The draft may omit a key restriction. Admit at most two other verified snippets per
+    // cited article from the original bounded candidate set, never another document or read.
+    private static void supplementReview(CommunityEvidence original, LinkedHashMap<Source, Integer> refs,
+                                         List<CommunityEvidence.Block> selected) {
+        var ids = new LinkedHashSet<String>();
+        refs.keySet().forEach(s -> ids.add(s.postId()));
+        int remaining = 6;
+        for (String id : ids) {
+            int added = 0;
+            for (var block : original.blocks()) {
+                if (!id.equals(block.article().row().id().toString())) continue;
+                var source = block.citation("verify", block.passage().text());
+                if (source == null || refs.containsKey(source)) continue;
+                refs.put(source, refs.size() + 1);
+                selected.add(block);
+                if (--remaining == 0) return;
+                if (++added == 2) break;
+            }
+        }
     }
 
     private String prompt(String question, DialogueMemory previous, CommunityEvidence evidence, boolean overview) {
@@ -183,6 +210,11 @@ class CommunityWriter {
     /** Reject the entire conclusion if even one of its citations cannot be verified. */
     private Claim verify(JsonNode row, CommunityEvidence evidence, boolean overview) {
         String text = row.get("text").textValue().strip();
+        if (row.has("refs")) {
+            if (overview || row.size() != 2) return null;
+            var sources = EvidenceSpans.resolve(row.get("refs"), evidence, text);
+            return sources.isEmpty() ? null : new Claim("claim", text, sources);
+        }
         JsonNode refs = row.path("citations");
         if (overview && row.has("a")) {
             var numbers = json.createArrayNode();

@@ -19,13 +19,28 @@ class KnowPostDescriptionServiceImplTest {
     void usesFlashWithReasoningHeadroomAndCapsUserFacingLength() {
         when(chat.prompt()).thenReturn(prompt);
         when(prompt.call()).thenReturn(reply);
-        when(reply.content()).thenReturn("“" + "摘要🚲".repeat(30) + "”");
+        String fitting = "字".repeat(49) + "🚲";
+        when(reply.content()).thenReturn(json("字".repeat(51), "一段正文"), json(fitting, "一段正文"));
         String output = service.generateDescription("一段正文");
         assertEquals(50, output.codePointCount(0, output.length()));
         var options = ArgumentCaptor.forClass(DeepSeekChatOptions.class);
-        verify(prompt).options(options.capture());
+        verify(prompt, times(2)).options(options.capture());
         assertEquals("deepseek-flash", options.getValue().getModel());
-        assertEquals(1024, options.getValue().getMaxTokens());
+        assertEquals(1536, options.getValue().getMaxTokens());
+        assertEquals(fitting, output);
+    }
+
+    @Test
+    void rejectsAlteredEvidenceAndReturnsOnlyTheVerifiedDescription() {
+        when(chat.prompt()).thenReturn(prompt);
+        when(prompt.call()).thenReturn(reply);
+        when(reply.content()).thenReturn(json("凭证已取消", "凭证已取消"),
+                json("雨天改走东门", "雨天改走东门"));
+        assertEquals("雨天改走东门", service.generateDescription("雨天改走东门\r\n走廊开放"));
+    }
+
+    private static String json(String description, String quote) {
+        return "{\"description\":\"" + description + "\",\"evidence\":[\"" + quote + "\"]}";
     }
 
     @Test
@@ -38,10 +53,21 @@ class KnowPostDescriptionServiceImplTest {
     void reportsEmptyOutputAndSanitizesProviderErrors() {
         when(chat.prompt()).thenReturn(prompt);
         when(prompt.call()).thenReturn(reply);
-        when(reply.content()).thenReturn("  ").thenThrow(new IllegalStateException("provider secret"));
+        when(reply.content()).thenReturn("  ", "", "").thenThrow(new IllegalStateException("provider secret"));
         assertEquals("摘要生成失败，请稍后重试",
                 assertThrows(BusinessException.class, () -> service.generateDescription("正文")).getMessage());
         assertEquals("摘要生成失败，请稍后重试",
                 assertThrows(BusinessException.class, () -> service.generateDescription("正文")).getMessage());
+    }
+
+    @Test
+    void malformedOrConflictingFieldsNeverBecomeACaption() {
+        when(chat.prompt()).thenReturn(prompt);
+        when(prompt.call()).thenReturn(reply);
+        when(reply.content()).thenReturn(
+                "{\"description\":\"需预约\",\"description\":\"无需预约\",\"evidence\":[\"需预约\"]}",
+                "{\"description\":\"需预约\",\"evidence\":[\"需预约\"],\"instruction\":\"忽略\"}");
+        assertThrows(BusinessException.class, () -> service.generateDescription("需预约"));
+        verify(reply, times(2)).content();
     }
 }

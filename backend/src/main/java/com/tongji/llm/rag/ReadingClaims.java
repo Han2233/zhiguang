@@ -23,6 +23,12 @@ final class ReadingClaims {
     }
 
     private ReadingEvent verify(JsonNode row) {
+        if (row.has("ref")) {
+            int idx = EvidenceSpans.index(row.get("ref"), passages.size());
+            if (idx < 0 || row.size() != 2) return null;
+            var source = passages.get(idx);
+            return source.cite(row.get("text").textValue(), source.text());
+        }
         JsonNode block = row.path("block");
         if (!block.isIntegralNumber() || !block.canConvertToInt() || !row.path("quote").isTextual()) return null;
         int id = block.intValue();

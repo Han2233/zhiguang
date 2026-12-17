@@ -58,6 +58,30 @@ class ReadingAnswerTest {
         return request;
     }
 
+    // A relevant passage may be split into several numbered snippets. Respond with
+    // the actual id supplied to the model, and fail if retrieval missed the quote.
+    private void answerFromPrompt(String quote, String answer) {
+        var mapper = new ObjectMapper();
+        var prompt = new java.util.concurrent.atomic.AtomicReference<String>();
+        var request = generate(Flux.defer(() -> {
+            try {
+                for (var block : mapper.readTree(prompt.get()).path("passages")) {
+                    if (block.path("content").asText().contains(quote)) {
+                        return Flux.just(mapper.writeValueAsString(Map.of("block", block.get("block"),
+                                "text", answer, "quote", quote)));
+                    }
+                }
+                return Flux.error(new AssertionError("Missing evidence " + quote));
+            } catch (java.io.IOException invalid) {
+                return Flux.error(invalid);
+            }
+        }));
+        when(request.user(anyString())).thenAnswer(call -> {
+            prompt.set(call.getArgument(0));
+            return request;
+        });
+    }
+
     private List<ReadingEvent> collect(String sha) {
         return service.answer(17, "该排哪边？", sha, 5, 1024).collectList().block(Duration.ofSeconds(5));
     }
@@ -155,6 +179,31 @@ class ReadingAnswerTest {
     }
 
     @Test
+    void longReviewCannotShowTheDraftAndOnlyReceivesItsValidatedExcerpts() throws Exception {
+        allow();
+        String quote = "先检查原始票据。";
+        String body = quote + "\n\n" + "这段是其他内容。".repeat(1500);
+        when(reader.read("url", SHA)).thenReturn(body);
+        var request = mock(ChatClient.ChatClientRequestSpec.class, RETURNS_SELF);
+        var stream = mock(ChatClient.StreamResponseSpec.class);
+        when(chat.prompt()).thenReturn(request);
+        when(request.stream()).thenReturn(stream);
+        when(stream.content()).thenReturn(
+                Flux.just("{\"text\":\"周二要查票据\",\"block\":1,\"quote\":\"" + quote + "\"}"),
+                Flux.just("{\"text\":\"先看原始票据\",\"ref\":1}"));
+        var events = service.answerForReader(17, "概括全文", null, true, List.of(), null)
+                .collectList().block(Duration.ofSeconds(5));
+        assertFalse(events.toString().contains("周二"));
+        assertTrue(events.contains(new ReadingEvent("claim", "先看原始票据", quote, 1, 1)));
+        var sent = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(request, times(2)).user(sent.capture());
+        var review = new ObjectMapper().readTree(sent.getValue());
+        assertEquals(1, review.get("passages").size());
+        assertEquals(quote, review.at("/passages/0/content").textValue());
+        assertFalse(sent.getValue().contains("其他内容"));
+    }
+
+    @Test
     void slowReadinessCannotHoldTheReaderOrBuildAnIndex() {
         allow();
         String quote = "自助柜需要现场取号。";
@@ -164,7 +213,7 @@ class ReadingAnswerTest {
             Thread.sleep(8000);
             return false;
         });
-        generate(Flux.just("{\"block\":1,\"text\":\"先取号\",\"quote\":\"" + quote + "\"}"));
+        answerFromPrompt(quote, "先取号");
         var events = service.answer(17, "自助柜要取号吗？", null, 5, 1024)
                 .collectList().block(Duration.ofSeconds(4));
         assertEquals(new ReadingEvent("claim", "先取号", quote, 3, 3), events.get(1));
@@ -181,7 +230,7 @@ class ReadingAnswerTest {
         when(reader.read("url", SHA)).thenReturn(body);
         when(index.readyForReading(17L, SHA)).thenReturn(true);
         when(vectors.similaritySearch(any(SearchRequest.class))).thenThrow(new IllegalStateException());
-        generate(Flux.just("{\"block\":1,\"text\":\"通常是浅灰色\",\"quote\":\"" + quote + "\"}"));
+        answerFromPrompt(quote, "通常是浅灰色");
         var events = service.answer(17L, "占位符默认是什么颜色？",
                         ArticleBodyReader.sha256(body.getBytes(StandardCharsets.UTF_8)), 5, 1024)
                 .collectList().block(Duration.ofSeconds(5));

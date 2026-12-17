@@ -44,9 +44,8 @@ public class PublicCommentAnswer {
                {"explanation":"针对具体情境的解答"}。把建议说成建议，必要时用“如果…”明确假设。
                这种解释无需原文逐字写过，不强行引用，不提原文或作者。不能用于断言某次事件的事实或原因。
             2. 询问文章内容、作者观点、某个具体事件的事实或原因时，必须有对应原文。
-               {"text":"有原文支持的回复","citations":[{"block":1,"quote":"该段连续原句"}]}。
-               block 用材料中的整数编号，引用 1 到 3 处。quote 逐字复制连续的关键短句，推荐 8 到 40 字。
-               保留数字、标点、空白和 Markdown 标记，不要拼接，尽量选不跨格式标记的短句。
+               {"text":"有原文支持的回复","refs":[1,2]}。
+               refs 填 1 到 3 个不同的 block 整数编号。系统将从对应文章提取原句，确保所选片段能直接证明回答里的每条事实。
                比较两篇文章须各引至少一处。留言里的传闻不算证据，不得用常识推断某次事件的真实原因。
                能部分核实时只答能证实的部分，并说清缺口。完全没有依据时输出 {"insufficient":true}。
             3. 仅当完全找不到追问对象，或者几种解读互相冲突、无法一起回答时，用 {"clarify":"想问的是哪一步？"}
@@ -58,7 +57,7 @@ public class PublicCommentAnswer {
             · 完整性。多问分开答，未知的只限于那一问。逐个对照物品、动作、用途、适用条件和例外，不能把不同选项的细节串起来。
               用材料中的准确名词，不把局部扩大成整体。没有提到的优点、地点、时间、动机、后续步骤一概不补。
             · 理由和出处。解释一条建议的好处时，直接点明做法和它避免的问题，不要说“作者说”“原文提到”。
-              只有能从 passages 直接核对的事实才用 citations。引用必须逐字来自该 block，不能截取留言作引文。
+              只有能从 passages 直接核对的事实才用 refs。引用必须逐字来自该 block，不能截取留言作引文。
             只输出上述 JSON。给读者看的回答字段内不用 Markdown、链接、引用编号或文章 ID。
             """;
 
@@ -101,7 +100,7 @@ public class PublicCommentAnswer {
                     return library.read(scope.rows()).flatMap(articles ->
                             Mono.fromCallable(() -> {
                                 library.verify(scope.rows());
-                                return CommunityEvidence.forReply(articles, question, ReplyContext.hints(question, trail));
+                                return EvidenceSpans.split(CommunityEvidence.forReply(articles, question, ReplyContext.hints(question, trail)));
                             }).subscribeOn(Schedulers.boundedElastic()))
                             .flatMap(evidence -> generate(question, trail, evidence, scope.rows()));
                 }).flatMap(result -> Mono.fromCallable(() -> {
@@ -156,7 +155,7 @@ public class PublicCommentAnswer {
         // Multi-turn references and fact checks need the normal conversational model.
         ChatClient generator = trail.isEmpty() && !requireSources && focusedClient != null
                 ? focusedClient : client;
-        return generator.prompt().system(SYSTEM + format + "只输出一个 JSON 对象，必须以 { 开始，以 } 结束。").user(payload)
+        return generator.prompt().system(SYSTEM + AssistantDialogue.CHECKS + format + "只输出一个 JSON 对象，必须以 { 开始，以 } 结束。").user(payload)
                 .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(1536).build())
                 .stream().content()
                 .collect(StringBuilder::new, (out, chunk) -> {
@@ -192,6 +191,14 @@ public class PublicCommentAnswer {
             return new Result(body, List.of(), rows);
         }
         String text = result.path("text").textValue();
+        if (result.has("refs") && result.size() == 2) {
+            String answer = checkedText(text);
+            var resolved = EvidenceSpans.resolve(result.get("refs"), evidence, "引用核验");
+            if (resolved.isEmpty() || resolved.stream().map(Source::postId).distinct().count() != rows.size()) {
+                throw invalidAnswer();
+            }
+            return new Result(answer, resolved, rows);
+        }
         JsonNode refs = result.path("citations");
         if (result.size() != 2 || !refs.isArray() || refs.isEmpty() || refs.size() > 3) throw invalidAnswer();
         var citations = new ArrayList<Source>();
