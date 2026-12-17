@@ -1,6 +1,6 @@
 # 知光助手 · 带出处的搜索与评论问答
 
-[评论区总结复测](discussion-evaluation-20261216.md) · [百篇搜索总结复测](multi-reading-evaluation-20261216.md) · [长文伴读复测](long-reading-evaluation-20261216.md) · [长文待处理问题](reader-followups-20261216.md)
+[@知光、私下问与划词复测](reply-context-evaluation-20261217.md) · [评论区总结复测](discussion-evaluation-20261216.md) · [百篇搜索总结复测](multi-reading-evaluation-20261216.md) · [长文伴读复测](long-reading-evaluation-20261216.md) · [长文待处理问题](reader-followups-20261216.md)
 
 [12,928 篇本地语料与核心 500 篇](../../tools/corpus/README.md) · [2,662 篇时的三版检索对照](retrieval-comparison.md)
 
