@@ -281,6 +281,40 @@ class CommentStoreTest {
     }
 
     @Test
+    void followsOnlyTheActualParentChainAndWithdrawsWhenAnIntermediateIsDeleted() {
+        var root = create(POST, 2L, null, "活动安排");
+        var oldest = create(POST, 1L, root, "只有周六能提前进场");
+        var older = create(POST, 2L, oldest, "我周六到，先走东门");
+        var parent = create(POST, 1L, older, "改走北门");
+        create(POST, 2L, older, "旁支走南门");
+        var first = store.create(POST, 2L, new Write("为什么？", id(parent), key(), true));
+        var job = tasks.claim();
+        var expected = List.of(new ReplyTrail.Turn("reader", root.body()),
+                new ReplyTrail.Turn("author", oldest.body()),
+                new ReplyTrail.Turn("reader", older.body()),
+                new ReplyTrail.Turn("author", parent.body()));
+        assertEquals(expected, job.trail());
+        assertEquals(expected, ReplyTrail.read(jdbc, POST, id(first)));
+        assertEquals(List.of(), ReplyTrail.read(jdbc, OTHER_POST, id(first)));
+        tasks.succeed(job, answer(POST));
+        assertNotNull(store.locate(POST, id(first), 2L).assistantReply());
+
+        var second = store.create(POST, 2L, new Write("我该怎么做？", id(parent), key(), true));
+        var pending = tasks.claim();
+        store.delete(POST, id(older), 2L);
+        tasks.succeed(pending, answer(POST));
+        assertNull(store.locate(POST, id(first), 2L).assistantReply());
+        assertNull(store.locate(POST, id(second), 2L).assistantReply());
+        assertEquals(List.of(), ReplyTrail.read(jdbc, POST, id(first)));
+
+        // Ensure the deletion predates this new question even on a coarse clock.
+        jdbc.update("UPDATE knowpost_comment SET deleted_at_ms = created_at_ms WHERE id = ?", id(older));
+        store.create(POST, 2L, new Write("为什么要换门？", id(parent), key(), true));
+        assertEquals(List.of(new ReplyTrail.Turn("reader", root.body()),
+                new ReplyTrail.Turn("author", parent.body())), tasks.claim().trail());
+    }
+
+    @Test
     void reclaimedLeaseRejectsOldCompletionAndRechecksVersionsBeforePublication() {
         Comment root = store.create(POST, 1L, new Write("请解释文章", null, key(), true));
         var first = tasks.claim();
@@ -473,7 +507,8 @@ class CommentStoreTest {
         var reply = create(POST, 1L, root, "作者补充");
         var ids = java.util.Set.of(id(root), id(reply));
         assertEquals(new PrivateCommentSource.Text(root.body(), false), source.read(POST, id(root)));
-        assertEquals(new PrivateCommentSource.Text(reply.body(), true), source.read(POST, id(reply)));
+        assertEquals(new PrivateCommentSource.Text(reply.body(), true,
+                List.of(new ReplyTrail.Turn("reader", root.body()))), source.read(POST, id(reply)));
         assertNull(source.read(POST, id(ai)));
         assertNull(source.read(OTHER_POST, id(root)));
         assertTrue(source.allVisible(POST, ids));
@@ -584,5 +619,37 @@ class CommentStoreTest {
         assertNotSame(before, refreshed);
         assertTrue(refreshed.points().stream().flatMap(point -> point.sources().stream())
                 .anyMatch(source -> source.quote().equals("新内容")));
+    }
+
+    @Test
+    void privateMaterialAndSavedChatDependOnAncestorsButNotTheAdjacentBranch() {
+        var source = new PrivateCommentSource(jdbc);
+        var root = create(POST, 2L, null, "两个入口都能走吗");
+        var older = create(POST, 1L, root, "周末北门关闭，改走西门");
+        var target = create(POST, 2L, older, "那我照这个办");
+        var other = create(POST, 1L, root, "另一个展览从东门进");
+        var ids = java.util.Set.of(id(target));
+        assertEquals(List.of(new ReplyTrail.Turn("reader", root.body()),
+                new ReplyTrail.Turn("author", older.body())), source.read(POST, id(target)).ancestors());
+        store.delete(POST, id(other), 1L);
+        assertTrue(source.allVisible(POST, ids));
+        store.delete(POST, id(older), 1L);
+        assertFalse(source.allVisible(POST, ids));
+        assertNull(source.read(POST, id(target)));
+    }
+
+    @Test
+    void followingAnAssistantReplyUsesItsHumanQuestionButNotTheGeneratedText() {
+        var root = create(POST, 1L, null, "周末活动");
+        var original = store.create(POST, 2L, new Write("该从哪个入口进？", id(root), key(), true));
+        tasks.succeed(tasks.claim(), answer(POST));
+        var ai = store.locate(POST, id(original), null).assistantReply();
+        var next = store.create(POST, 2L, new Write("为什么？", id(ai), key(), true));
+        var claimed = tasks.claim();
+        assertEquals(List.of(new ReplyTrail.Turn("author", root.body()),
+                new ReplyTrail.Turn("reader", original.body())), claimed.trail());
+        store.delete(POST, id(original), 2L);
+        tasks.succeed(claimed, answer(POST));
+        assertNull(store.locate(POST, id(next), 2L).assistantReply());
     }
 }

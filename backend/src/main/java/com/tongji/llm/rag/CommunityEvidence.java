@@ -43,9 +43,17 @@ record CommunityEvidence(List<Source> previews, List<Block> blocks) {
                     .thenComparingInt(PositionedBlock::offset);
 
     static CommunityEvidence select(List<Article> articles, String question) {
+        return forReply(articles, question, "");
+    }
+
+    static CommunityEvidence forReply(List<Article> articles, String question, String hints) {
         var previews = new ArrayList<Source>();
         var blocks = new ArrayList<Block>();
-        var scorer = CommunityRanker.passageScorer(question);
+        var primary = CommunityRanker.passageScorer(question);
+        var context = CommunityRanker.passageScorer(hints);
+        // Keep the original question dominant. Context can break ties, never select other posts.
+        ToDoubleFunction<String> scorer = hints.isBlank() ? primary : passage ->
+                primary.applyAsDouble(passage) + Math.min(3, context.applyAsDouble(passage) * .4);
         for (Article article : articles) {
             int budget = BUDGET / articles.size();
             List<Block> kept = select(article, scorer, budget, CommunityRanker.isSummary(question));

@@ -30,12 +30,12 @@ public class CommentTasks {
             EXISTS (
                 SELECT 1 FROM knowpost_comment q
                 JOIN knowpost_comment original ON original.id = t.root_id AND original.post_id = t.post_id
-                LEFT JOIN knowpost_comment replied ON replied.id = q.parent_id AND replied.post_id = t.post_id
+                %s
                 WHERE q.id = t.trigger_id AND q.post_id = t.post_id AND q.deleted_at_ms IS NULL
                   AND original.deleted_at_ms IS NULL
-                  AND (q.parent_id IS NULL OR (replied.id IS NOT NULL AND replied.deleted_at_ms IS NULL))
+                  AND %s
             )
-            """;
+            """.formatted(ReplyTrail.JOINS, ReplyTrail.LIVE);
 
     private static final String LIVE_SOURCES = """
             EXISTS (SELECT 1 FROM knowpost_comment_task_source d WHERE d.task_id = t.id)
@@ -73,7 +73,18 @@ public class CommentTasks {
     private final ApplicationEventPublisher events;
 
     public record Job(long taskId, long generation, int attempt, long postId, long triggerId, long rootId,
-                      String question, String parent, String root) {}
+                      String question, String parent, String root, List<ReplyTrail.Turn> trail) {
+        public Job {
+            trail = List.copyOf(trail);
+        }
+
+        public Job(long taskId, long generation, int attempt, long postId, long triggerId, long rootId,
+                   String question, String parent, String root) {
+            this(taskId, generation, attempt, postId, triggerId, rootId, question, parent, root,
+                    java.util.stream.Stream.of(root, parent).filter(Objects::nonNull)
+                            .map(body -> new ReplyTrail.Turn("reader", body)).toList());
+        }
+    }
 
     boolean enabled(long postId) {
         return jdbc.queryForList("SELECT post_id FROM knowpost_assistant_disabled WHERE post_id = ?", postId).isEmpty();
@@ -120,9 +131,13 @@ public class CommentTasks {
                 SET t.state = 'cancelled', t.lease_until_ms = NULL
                 WHERE t.post_id = ? AND t.state <> 'cancelled'
                   AND (t.trigger_id = ? OR t.root_id = ? OR EXISTS (
-                      SELECT 1 FROM knowpost_comment q WHERE q.id = t.trigger_id AND q.parent_id = ?
+                      SELECT 1 FROM knowpost_comment q
+                      %s
+                      WHERE q.id = t.trigger_id AND q.post_id = t.post_id
+                        AND ? IN (replied.id, older.id, oldest.id)
                   ))
-                """, postId, commentId, commentId, commentId);
+                  AND NOT (%s)
+                """.formatted(ReplyTrail.JOINS, LIVE_INPUT), postId, commentId, commentId, commentId);
         jdbc.update("""
                 UPDATE knowpost_comment
                 SET body = NULL, assistant_citations = NULL, deleted_at_ms = ?
@@ -143,22 +158,23 @@ public class CommentTasks {
         if (eligible.isEmpty()) return null;
         long id = eligible.getFirst();
         List<Job> inputs = jdbc.query("""
-                SELECT t.generation, t.attempts, t.post_id, t.trigger_id, t.root_id, q.body AS question,
-                       CASE WHEN p.assistant_task_id IS NULL THEN p.body END AS parent_text,
+                SELECT t.generation, t.attempts, t.post_id, t.trigger_id, q.body AS question,
+                       CASE WHEN replied.assistant_task_id IS NULL THEN replied.body END AS parent_text,
                        CASE WHEN t.root_id <> t.trigger_id AND t.root_id <> COALESCE(q.parent_id, 0)
-                            THEN r.body END AS root_text
+                            THEN original.body END AS root_text,
+                       %s
                 FROM knowpost_comment_task t
                 JOIN knowpost_comment q ON q.id = t.trigger_id
-                JOIN knowpost_comment r ON r.id = t.root_id
+                JOIN knowpost_comment original ON original.id = t.root_id AND original.post_id = t.post_id
                 JOIN know_posts post ON post.id = t.post_id
-                LEFT JOIN knowpost_comment p ON p.id = q.parent_id AND p.post_id = t.post_id
+                %s
                 WHERE t.id = ? AND post.status = 'published' AND post.visible = 'public'
                   AND NOT EXISTS (SELECT 1 FROM knowpost_assistant_disabled d WHERE d.post_id = t.post_id)
                   AND %s
-                """.formatted(LIVE_INPUT), (rs, n) -> new Job(id, rs.getLong("generation") + 1,
+                """.formatted(ReplyTrail.FIELDS, ReplyTrail.JOINS, LIVE_INPUT), (rs, n) -> new Job(id, rs.getLong("generation") + 1,
                 rs.getInt("attempts") + 1, rs.getLong("post_id"), rs.getLong("trigger_id"),
                 rs.getLong("root_id"), rs.getString("question"), rs.getString("parent_text"),
-                rs.getString("root_text")), id);
+                rs.getString("root_text"), ReplyTrail.map(rs)), id);
         if (inputs.isEmpty()) {
             terminal(id, "cancelled");
             return null;

@@ -31,8 +31,8 @@ class CommentTaskWorkerTest {
             drained.countDown();
             return null;
         });
-        when(answer.answer(first.postId(), first.question(), first.parent(), first.root())).thenReturn(result);
-        when(answer.answer(second.postId(), second.question(), second.parent(), second.root())).thenReturn(result);
+        when(answer.answer(first.postId(), first.question(), first.trail())).thenReturn(result);
+        when(answer.answer(second.postId(), second.question(), second.trail())).thenReturn(result);
 
         try (var context = new AnnotationConfigApplicationContext()) {
             var dataSource = new JdbcDataSource();
@@ -55,10 +55,10 @@ class CommentTaskWorkerTest {
             assertTrue(drained.await(5, TimeUnit.SECONDS), "worker should drain both jobs after commit");
             var order = inOrder(tasks, answer);
             order.verify(tasks).claim();
-            order.verify(answer).answer(first.postId(), first.question(), first.parent(), first.root());
+            order.verify(answer).answer(first.postId(), first.question(), first.trail());
             order.verify(tasks).succeed(first, result);
             order.verify(tasks).claim();
-            order.verify(answer).answer(second.postId(), second.question(), second.parent(), second.root());
+            order.verify(answer).answer(second.postId(), second.question(), second.trail());
             order.verify(tasks).succeed(second, result);
             order.verify(tasks).claim();
             verify(tasks, never()).fail(any());
@@ -71,7 +71,7 @@ class CommentTaskWorkerTest {
         var answer = mock(PublicCommentAnswer.class);
         var worker = new CommentTaskWorker(tasks, answer);
         var job = job(1L);
-        when(answer.answer(job.postId(), job.question(), job.parent(), job.root()))
+        when(answer.answer(job.postId(), job.question(), job.trail()))
                 .thenThrow(new IllegalStateException("mock model failure"));
 
         try {
@@ -84,7 +84,7 @@ class CommentTaskWorkerTest {
     }
 
     private static Job job(long id) {
-        return new Job(id, 1, 1, 388302262587494400L, id, id, "问题 " + id, "被回复评论", "根楼");
+        return new Job(id, 1, 1, 388302262587494400L, id, id, "问题 " + id, "被回复评论", "根楼", List.of(new ReplyTrail.Turn("reader", "被回复评论")));
     }
 
     @EnableTransactionManagement(proxyTargetClass = true)

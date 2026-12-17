@@ -17,6 +17,24 @@ public sealed interface ReadingFocus {
                     || endLine - line != quote.chars().filter(c -> c == '\n').count()) throw invalid();
         }
 
+        List<ReadingPassage> passages(String body, String question) {
+            var nearby = passages(body);
+            if (nearby.isEmpty()) return List.of();
+            var result = new ArrayList<>(nearby);
+            int remaining = 6_000 - nearby.stream().mapToInt(p -> p.text().length()).sum();
+            // A qualification or a correction can be many paragraphs away. Keep the
+            // literal selection first and use only spare slots for distant evidence.
+            var scorer = CommunityRanker.passageScorer(CommunityRanker.topic(question));
+            for (var hit : ReadingRetrieval.facts(body, question + " " + quote, List.of(), 6)) {
+                if (result.size() >= 8) break;
+                if (hit.text().length() > remaining || scorer.applyAsDouble(hit.text()) <= 0) continue;
+                if (result.stream().anyMatch(p -> p.text().contains(hit.text()))) continue;
+                result.add(hit);
+                remaining -= hit.text().length();
+            }
+            return List.copyOf(result);
+        }
+
         List<ReadingPassage> passages(String body) {
             String[] lines = body.split("\n", -1);
             if (endLine > lines.length) return List.of();
@@ -29,6 +47,16 @@ public sealed interface ReadingFocus {
             // Keep the exact selection as its own evidence. Add surrounding source in
             // bounded chunks, even when the rest of this article is too long to read.
             context.add(new ReadingPassage(line, quote));
+            // A single Markdown line can be much longer than a normal paragraph.
+            // Centre a window on the actual occurrence instead of dropping all its neighbours.
+            if (span.length() > 1_000) {
+                int at = span.indexOf(quote);
+                int start = Math.max(0, at - 240);
+                int end = Math.min(span.length(), at + quote.length() + 240);
+                if (Character.isLowSurrogate(span.charAt(start))) start++;
+                if (Character.isHighSurrogate(span.charAt(end - 1))) end--;
+                context.add(new ReadingPassage(line, span.substring(start, end)));
+            }
             for (int i = 0; i < nearby.size(); i++) {
                 ReadingPassage passage = nearby.get(i);
                 int last = passage.line() + (int) passage.text().chars().filter(c -> c == '\n').count();

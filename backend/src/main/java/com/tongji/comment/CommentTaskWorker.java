@@ -50,7 +50,7 @@ class CommentTaskWorker {
     // Inference is outside the short claim / completion transactions.
     void run(CommentTasks.Job job) {
         try {
-            var result = answer.answer(job.postId(), job.question(), job.parent(), job.root());
+            var result = answer.answer(job.postId(), job.question(), job.trail());
             tasks.succeed(job, result);
         } catch (RuntimeException failure) {
             log.warn("Comment task {} failed ({})", job.taskId(), failure.getClass().getSimpleName());

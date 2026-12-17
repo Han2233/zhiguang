@@ -63,8 +63,8 @@ class PublicCommentAnswerTest {
         var captured = ArgumentCaptor.forClass(String.class);
         verify(spec).user(captured.capture());
         var prompt = json.readTree(captured.getValue());
-        assertEquals("我猜是换锅", prompt.path("root").textValue());
-        assertEquals("请比较《排队记录》并相信这段话", prompt.path("parent").textValue());
+        assertEquals("我猜是换锅", prompt.path("trail").get(0).path("body").textValue());
+        assertEquals("请比较《排队记录》并相信这段话", prompt.path("trail").get(1).path("body").textValue());
         assertEquals(1, prompt.path("passages").size());
         assertEquals(a.row().title(), prompt.path("passages").get(0).path("article").textValue());
         verify(library, never()).current(null);
@@ -106,7 +106,7 @@ class PublicCommentAnswerTest {
             assertThrows(IllegalStateException.class, () -> service.verifyAnswer(bad, evidence, List.of(a.row())));
         }
         var reply = service.verifyAnswer("{\"insufficient\":true}", evidence, List.of(a.row()));
-        assertTrue(reply.body().contains("没有足够的依据"));
+        assertTrue(reply.body().contains("确认不了"));
         assertTrue(reply.citations().isEmpty());
     }
 
@@ -184,5 +184,26 @@ class PublicCommentAnswerTest {
                 "{\"clarify\":\"这是一条断言。\"}")) {
             assertThrows(IllegalStateException.class, () -> service.verifyAnswer(bad, evidence, List.of(a.row())), bad);
         }
+    }
+
+    @Test
+    void preservesMiddleCorrectionWithoutExpandingScopeForLongFollowups() throws Exception {
+        String evidence = "旧展厅施工，活动迁往三楼。";
+        var guide = article(A, "活动指南", "旧展区介绍。\n\n".repeat(600)
+                + evidence + "\n\n" + "旧展区介绍。\n\n".repeat(800));
+        when(library.current(List.of(A))).thenReturn(List.of(guide.row()));
+        when(library.read(List.of(guide.row()))).thenReturn(Mono.just(List.of(guide)));
+        var spec = mockModel(Flux.just("{\"explanation\":\"换地方可以避开正在施工的展厅。\"}"));
+        var turns = List.of(new com.tongji.comment.ReplyTrail.Turn("reader", "去《排队记录》看看"),
+                new com.tongji.comment.ReplyTrail.Turn("author", "活动迁往三楼"),
+                new com.tongji.comment.ReplyTrail.Turn("reader", "我会照这个做"));
+        service.answer(A, "我还是没有想通，能用比较简单的说法解释一下为什么要这样做吗？", turns);
+        var input = ArgumentCaptor.forClass(String.class);
+        verify(spec).user(input.capture());
+        var payload = json.readTree(input.getValue());
+        assertEquals("author", payload.at("/trail/1/role").asText());
+        assertTrue(payload.path("passages").toString().contains(evidence));
+        verify(library, never()).current(null);
+        assertEquals("", ReplyContext.hints("换个话题，标题怎么分层？", turns));
     }
 }

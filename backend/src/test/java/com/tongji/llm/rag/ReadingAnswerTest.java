@@ -408,4 +408,39 @@ class ReadingAnswerTest {
         }
     }
 
+
+    @Test
+    void anchoredSelectionKeepsTheExactLocationLongLineAndDistantQualification() {
+        String quote = "暂时只开放南馆";
+        String line = "树".repeat(1_500) + "入口有维修，" + quote + "。".repeat(1_500);
+        String body = line + "\n\n" + "无关见闻。\n\n".repeat(500)
+                + "北馆下周一仅复查，不保证恢复。";
+        var selection = new ReadingFocus.Selection(quote, 1, 1);
+        var selected = selection.passages(body, "北馆下周一能恢复吗？");
+        assertEquals(new ReadingPassage(1, quote), selected.getFirst());
+        assertTrue(selected.stream().anyMatch(p -> p.text().contains("入口有维修")));
+        assertTrue(selected.stream().anyMatch(p -> p.line() > 1 && p.text().contains("仅复查")));
+        assertTrue(selected.size() <= 8);
+        assertTrue(selected.stream().mapToInt(p -> p.text().length()).sum() <= 6_000);
+        assertTrue(new ReadingFocus.Selection(quote, 2, 2).passages(body, "复查").isEmpty());
+    }
+
+    @Test
+    void privateFocusRejectsAChangedAncestorEvenWhenTargetIsUnchanged() throws Exception {
+        allow();
+        var old = new PrivateCommentSource.Text("照这个做", false,
+                List.of(new com.tongji.comment.ReplyTrail.Turn("author", "雨天改走南门")));
+        var changed = new PrivateCommentSource.Text(old.body(), false);
+        when(comments.read(17, 8)).thenReturn(old, old, changed);
+        var request = generate(Flux.just("{\"explanation\":\"避免淋雨。\"}\n"));
+        var events = service.answer(17, "为什么？", SHA, 5, 1024, false, List.of(),
+                new ReadingFocus.Comment(8)).collectList().block(Duration.ofSeconds(5));
+        assertTrue(events.stream().noneMatch(e -> "explanation".equals(e.type())));
+        assertTrue(events.stream().anyMatch(e -> "error".equals(e.type())));
+        var input = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(request).user(input.capture());
+        var payload = new ObjectMapper().readTree(input.getValue());
+        assertEquals("雨天改走南门", payload.at("/comment/ancestors/0/body").asText());
+        assertFalse(payload.path("passages").toString().contains("雨天改走南门"));
+    }
 }
