@@ -1,6 +1,6 @@
 # 知光助手 · 带出处的搜索与评论问答
 
-[@知光、私下问与划词复测](reply-context-evaluation-20261217.md) · [评论区总结复测](discussion-evaluation-20261216.md) · [百篇搜索总结复测](multi-reading-evaluation-20261216.md) · [长文伴读复测](long-reading-evaluation-20261216.md) · [长文待处理问题](reader-followups-20261216.md)
+[多轮对话与记忆复测](dialogue-evaluation-20261217.md) · [@知光、私下问与划词复测](reply-context-evaluation-20261217.md) · [评论区总结复测](discussion-evaluation-20261216.md) · [百篇搜索总结复测](multi-reading-evaluation-20261216.md) · [长文伴读复测](long-reading-evaluation-20261216.md) · [长文待处理问题](reader-followups-20261216.md)
 
 [12,928 篇本地语料与核心 500 篇](../../tools/corpus/README.md) · [2,662 篇时的三版检索对照](retrieval-comparison.md)
 
@@ -8,7 +8,7 @@
 
 [长文检索和批量总结的实现、测试与部署说明](scale-and-rag.md) · [36 篇原文和 383 道题的离线对照](scale-pilot/README.md)
 
-**2026-12-15，单篇伴读和跨文搜索均可保存对话。** 先在公开文章里点「读这篇」，再登录打开搜索页，试试这两个问题。
+**单篇伴读和跨文搜索均可保存、重开和继续追问。** 先在公开文章里点「读这篇」，再登录打开搜索页，试试这两个问题。
 
 - 不勾选文章，在「问知光」输入「下课只剩五分钟，平时更快的那队是不是更稳？那次慢是因为换锅吗？」。看完引文后追问「那只比平常的中位数呢？」。
 - 搜 Java，勾选借书台与纸笔练习两篇，问「这两位作者建议从哪里开始？各自有什么前提？」。点引文核对原段，再点「返回问知光」。
