@@ -6,6 +6,7 @@ import com.tongji.common.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.deepseek.DeepSeekChatOptions;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.text.Normalizer;
@@ -15,6 +16,9 @@ import java.text.Normalizer;
 public class KnowPostDescriptionServiceImpl implements KnowPostDescriptionService {
 
     private final ChatClient chatClient;
+
+    @Value("${zhiguang.qa.model:deepseek-flash}")
+    private String model = "deepseek-flash";
 
     /**
      * 基于正文生成不超过 50 字的中文描述。
@@ -26,22 +30,28 @@ public class KnowPostDescriptionServiceImpl implements KnowPostDescriptionServic
         String system = "你是中文文案编辑。请基于用户提供的知文正文，生成一个中文描述，简洁有吸引力，且不超过50个汉字。不输出解释或多段，只输出结果。";
         String user = "正文如下：\n\n" + content + "\n\n请直接给出不超过50字的中文描述。";
 
+        String result;
         try {
-            String result = chatClient
+            result = chatClient
                     .prompt()
                     .system(system)
                     .user(user)
                     .options(DeepSeekChatOptions.builder()
-                            .model("deepseek-chat")
+                            .model(model)
                             .temperature(0.8)
-                            .maxTokens(120)
+                            // DeepSeek includes reasoning tokens in this budget.
+                            .maxTokens(1024)
                             .build())
                     .call()
                     .content();
-            return postProcess(result);
         } catch (Exception e) {
-            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "大模型调用失败: " + e.getMessage());
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "摘要生成失败，请稍后重试");
         }
+        String description = postProcess(result);
+        if (description.isBlank()) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "摘要生成失败，请稍后重试");
+        }
+        return description;
     }
 
     private String postProcess(String text) {
