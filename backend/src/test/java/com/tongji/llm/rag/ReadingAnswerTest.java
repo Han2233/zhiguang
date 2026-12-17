@@ -443,4 +443,11 @@ class ReadingAnswerTest {
         assertEquals("雨天改走南门", payload.at("/comment/ancestors/0/body").asText());
         assertFalse(payload.path("passages").toString().contains("雨天改走南门"));
     }
+
+    @Test
+    void factualQuestionsKeepNormalRetrievalEvenWhenTheyAskAboutBenefits() {
+        assertTrue(ReadingFocus.Selection.asksForExplanation("能打个比方吗？"));
+        assertFalse(ReadingFocus.Selection.asksForExplanation("原文提到什么好处？"));
+        assertFalse(ReadingFocus.Selection.asksForExplanation("按什么顺序操作，什么时候才能归还？"));
+    }
 }

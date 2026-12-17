@@ -7,9 +7,17 @@ import com.tongji.common.exception.ErrorCode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.regex.Pattern;
 
 public sealed interface ReadingFocus {
     record Selection(String quote, int line, int endLine) implements ReadingFocus {
+        private static final Pattern TRANSFER = Pattern.compile(
+                "好处|有什么用|有何作用|意义|原理|用意|举.{0,3}例|打个比方|通俗|说明白一点|怎么理解");
+
+        static boolean asksForExplanation(String question) {
+            return !AssistantDialogue.needsSource(question) && TRANSFER.matcher(question).find();
+        }
+
         public Selection {
             if (quote == null || quote.isBlank() || quote.length() > 500 || quote.contains("\r")
                     || quote.codePoints().anyMatch(cp -> cp == 0 || cp >= 0xd800 && cp <= 0xdfff)

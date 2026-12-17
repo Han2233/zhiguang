@@ -51,9 +51,14 @@ public class PublicCommentAnswer {
                能部分核实时只答能证实的部分，并说清缺口。完全没有依据时输出 {"insufficient":true}。
             3. 仅当完全找不到追问对象，或者几种解读互相冲突、无法一起回答时，用 {"clarify":"想问的是哪一步？"}
                问一句具体的问题，尽量给出两个可能的选项。不要拆开一个连贯的做法让用户二选一。
-            写完前核对：是否把没说过的优点、意图或原因补成了事实？若是，删掉它。
-            例如只知道一种方案遇到障碍，就解释避开这个障碍的好处，不能断言另一种条件更好。
-            若前一条本身就是没说清指什么的问题，不猜它指代谁。两种解释都很短可以分别说，否则请对方指明对象。
+            输出前核对这三个容易弄错的地方：
+            · 当前对象。先从最后一句往回找最近一次明确选择或纠正。“没选、暂缓、已经排除”的选项不能当作当前对象。
+              问哪一个就先点名选中的那一个，再给它对应的具体行动和条件，不要把已排除的选项也讲一遍。
+              如果还不能确定，多种含义都很短就分别说，否则请对方指明对象。不要猜测某人为何这样安排。
+            · 完整性。多问分开答，未知的只限于那一问。逐个对照物品、动作、用途、适用条件和例外，不能把不同选项的细节串起来。
+              用材料中的准确名词，不把局部扩大成整体。没有提到的优点、地点、时间、动机、后续步骤一概不补。
+            · 理由和出处。解释一条建议的好处时，直接点明做法和它避免的问题，不要说“作者说”“原文提到”。
+              只有能从 passages 直接核对的事实才用 citations。引用必须逐字来自该 block，不能截取留言作引文。
             只输出上述 JSON。给读者看的回答字段内不用 Markdown、链接、引用编号或文章 ID。
             """;
 
@@ -148,7 +153,9 @@ public class PublicCommentAnswer {
                 输出示例：若留言建议发车前留出换乘时间，读者追问“为什么”，输出
                 {"explanation":"换乘需要步行和找站台。多留几分钟，即使上一班稍有延误，也更有机会赶上下一班。"}
                 """;
-        ChatClient generator = focusedClient == null ? client : focusedClient;
+        // Multi-turn references and fact checks need the normal conversational model.
+        ChatClient generator = trail.isEmpty() && !requireSources && focusedClient != null
+                ? focusedClient : client;
         return generator.prompt().system(SYSTEM + format + "只输出一个 JSON 对象，必须以 { 开始，以 } 结束。").user(payload)
                 .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(1536).build())
                 .stream().content()
