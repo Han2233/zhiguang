@@ -35,8 +35,7 @@ class CommunityAssistant {
     @Value("${zhiguang.qa.enabled:true}")
     private boolean generation = true;
 
-    // Keep the initial conditions and two recent questions, never client-supplied prior answers.
-    private record Context(long owner, List<CommunitySource> dependencies, List<String> questions) {}
+    private record Context(long owner, List<CommunitySource> dependencies, DialogueMemory history) {}
     record SavedSource(long postId, String version, String contentSha256) {}
     private static final class Expired extends RuntimeException {}
     static final class Busy extends RuntimeException {}
@@ -51,19 +50,22 @@ class CommunityAssistant {
     }
 
     Mono<String> restore(long owner, List<SavedSource> sources, List<String> questions) {
+        return restore(owner, sources, questions, null);
+    }
+
+    Mono<String> restore(long owner, List<SavedSource> sources, List<String> questions, List<String> answers) {
+        var history = new DialogueMemory(questions, answers);
         return Mono.defer(() -> {
             if (!enabled) return Mono.empty();
             // Release the shared assistant slot before publishing a new context for immediate follow-up.
             return Mono.using(() -> {
                 if (!reserve(owner)) throw new Busy();
                 return owner;
-            }, account -> restoreSources(account, sources, questions), this::release);
+            }, account -> restoreSources(account, sources, history), this::release);
         });
     }
 
-    private Mono<String> restoreSources(long owner, List<SavedSource> sources, List<String> questions) {
-        List<String> history = questions.size() <= 3 ? questions : List.of(
-                questions.getFirst(), questions.get(questions.size() - 2), questions.getLast());
+    private Mono<String> restoreSources(long owner, List<SavedSource> sources, DialogueMemory history) {
         if (sources.isEmpty()) return Mono.just(remember(owner, List.of(), history));
         var ids = sources.stream().map(SavedSource::postId).toList();
         return Mono.fromCallable(() -> {
@@ -98,9 +100,9 @@ class CommunityAssistant {
         asking.remove(owner);
     }
 
-    private String remember(long owner, List<CommunitySource> rows, List<String> questions) {
+    private String remember(long owner, List<CommunitySource> rows, DialogueMemory history) {
         String id = UUID.randomUUID().toString();
-        contexts.put(id, new Context(owner, List.copyOf(rows), List.copyOf(questions)));
+        contexts.put(id, new Context(owner, List.copyOf(rows), history));
         return id;
     }
 
@@ -161,7 +163,7 @@ class CommunityAssistant {
         else if (ids != null) selection = Mono.just(new Selection(library.current(ids), false));
         else selection = library.discover(question);
         return selection.flatMapMany(result -> {
-            var history = prior == null ? List.<String>of() : prior.questions;
+            var history = prior == null ? new DialogueMemory(List.of(), null) : prior.history;
             if (result.rows().isEmpty()) {
                 // Only automatic discovery may start a conversation without documents.
                 // An inaccessible selection or revoked context must never fall back to this path.
@@ -178,19 +180,19 @@ class CommunityAssistant {
             return Flux.<CommunityAnswer>just(new Notice("progress", status))
                     .concatWith(library.read(result.rows()).flatMapMany(articles -> {
                         CommunityEvidence evidence = CommunityEvidence.select(articles,
-                                AssistantDialogue.retrievalQuery(question, history));
+                                AssistantDialogue.retrievalQuery(question, history.relevant(question).questions()));
                         return respond(owner, question, history, result.rows(), evidence, streamText);
                     }));
         });
     }
 
     /** Freeze the SQL snapshot and consume at most four bodies at once, even on a 100-post follow-up. */
-    private Flux<CommunityAnswer> summarize(long owner, String question, List<String> history,
+    private Flux<CommunityAnswer> summarize(long owner, String question, DialogueMemory history,
                                              List<CommunitySource> rows, boolean streamText) {
         var digests = new ArrayList<CommunityOverview.Digest>(rows.size());
         // Keep the topic and subsequent constraints, without scoring boilerplate such as the batch size.
         String query = AssistantDialogue.retrievalQuery(CommunityRanker.retrievalTopic(question),
-                history.stream().map(CommunityRanker::retrievalTopic).toList());
+                history.relevant(question).questions().stream().map(CommunityRanker::retrievalTopic).toList());
         return Flux.fromIterable(rows).buffer(CommunityOverview.BATCH)
                 .concatMap(batch -> library.read(batch).map(articles -> {
                     if (articles.size() != batch.size()) throw new SourceChanged();
@@ -206,12 +208,12 @@ class CommunityAssistant {
                 }).subscribeOn(Schedulers.boundedElastic()));
     }
 
-    private Flux<CommunityAnswer> respond(long owner, String question, List<String> history,
+    private Flux<CommunityAnswer> respond(long owner, String question, DialogueMemory history,
                                           List<CommunitySource> rows, CommunityEvidence evidence, boolean streamText) {
         return respond(owner, question, history, rows, evidence, streamText, false);
     }
 
-    private Flux<CommunityAnswer> respond(long owner, String question, List<String> history,
+    private Flux<CommunityAnswer> respond(long owner, String question, DialogueMemory history,
                                           List<CommunitySource> rows, CommunityEvidence evidence, boolean streamText, boolean overview) {
         if (!rows.isEmpty()) library.verify(rows);
         var sources = new Sources("sources", evidence.previews());
@@ -221,25 +223,28 @@ class CommunityAssistant {
             if (rows.isEmpty() && !AssistantDialogue.standaloneQuestion(question)) {
                 return Flux.just(new Notice("insufficient", "这段对话还没有关联知文。可以新开对话，选好文章再问我。"));
             }
-            if (overview) return writer.writeOverview(question, history, evidence, streamText);
-            return writer.write(question, history, evidence, streamText);
+            return writer.write(question, history.relevant(question), evidence, streamText, overview);
         });
         // Verify all input rows immediately before each emission. Group small streaming
         // updates to avoid running a 100-row SQL query for every individual token.
         Flux<List<CommunityAnswer>> batches = overview && streamText
                 ? claims.bufferTimeout(12, Duration.ofMillis(80), true)
                 : claims.map(List::of);
+        // Only committed text can resolve a later reference. Deltas and discarded drafts
+        // must not survive a failed stream, and a new context is issued only after verify.
+        var answer = new StringJoiner("\n");
         return Flux.<CommunityAnswer>just(sources)
                 .concatWith(batches.concatMap(batch -> Mono.fromCallable(() -> {
                     if (!rows.isEmpty()) library.verify(rows);
                     return batch;
                 }).subscribeOn(Schedulers.boundedElastic()).flatMapMany(Flux::fromIterable), 1))
+                .doOnNext(event -> {
+                    if (event instanceof Claim claim) answer.add(claim.text());
+                    if (event instanceof Notice notice && "explanation".equals(notice.type())) answer.add(notice.text());
+                })
                 .concatWith(Mono.fromCallable(() -> {
                     if (!rows.isEmpty()) library.verify(rows);
-                    var questions = new ArrayList<>(history);
-                    if (questions.size() == 3) questions.remove(1);
-                    questions.add(question);
-                    return new Done("done", remember(owner, rows, questions));
+                    return new Done("done", remember(owner, rows, history.append(question, answer.toString())));
                 }).subscribeOn(Schedulers.boundedElastic()));
     }
 }

@@ -52,9 +52,7 @@ final class AssistantDialogue {
     }
 
     static String retrievalQuery(String question, List<String> previous) {
-        if (previous.isEmpty() || question.length() > 24) return question;
-        // Restore the topic of a short follow-up. Prior questions never determine article permissions.
-        return String.join(" ", previous) + " " + question;
+        return DialogueMemory.retrievalQuery(question, previous);
     }
 
     private static final String VOICE = """

@@ -60,17 +60,17 @@ class CommunityWriter {
     private record Material(int article, String title, int block, String content) {}
 
     Flux<CommunityAnswer> write(String question, List<String> previous, CommunityEvidence evidence, boolean streamText) {
-        return write(question, previous, evidence, streamText, false);
+        return write(question, new DialogueMemory(previous, null), evidence, streamText, false);
     }
 
     Flux<CommunityAnswer> writeOverview(String question, List<String> previous, CommunityEvidence evidence, boolean streamText) {
-        return write(question, previous, evidence, streamText, true);
+        return write(question, new DialogueMemory(previous, null), evidence, streamText, true);
     }
 
-    private Flux<CommunityAnswer> write(String question, List<String> previous, CommunityEvidence evidence,
+    Flux<CommunityAnswer> write(String question, DialogueMemory previous, CommunityEvidence evidence,
                                           boolean streamText, boolean overview) {
         return Flux.defer(() -> {
-            var supplied = !overview && AssistantDialogue.independentDefinition(question, previous,
+            var supplied = !overview && AssistantDialogue.independentDefinition(question, previous.questions(),
                     evidence.blocks().stream().map(block -> block.passage().text()).toList())
                     ? new CommunityEvidence(List.of(), List.of()) : evidence;
             String prompt = prompt(question, previous, supplied, overview);
@@ -78,7 +78,7 @@ class CommunityWriter {
             boolean hasSources = !supplied.blocks().isEmpty();
             String system = overview ? OVERVIEW : AssistantDialogue.instructions(true, hasSources, requireSources);
             ChatClient generator = overview && overviewClient != null ? overviewClient : client;
-            Flux<String> tokens = generator.prompt().system(system).user(prompt)
+            Flux<String> tokens = generator.prompt().system(system + previous.instructions(!requireSources)).user(prompt)
                     .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(2048).build())
                     .stream().content();
             if (overview && reviewOverview) {
@@ -110,7 +110,7 @@ class CommunityWriter {
 
     private record Draft(String text, List<Integer> refs) {}
 
-    private Flux<CommunityAnswer> review(ChatClient generator, String question, List<String> previous,
+    private Flux<CommunityAnswer> review(ChatClient generator, String question, DialogueMemory previous,
                                          CommunityEvidence original, boolean streamText, List<CommunityAnswer> events) {
         var refs = new LinkedHashMap<Source, Integer>();
         var draft = events.stream().filter(Claim.class::isInstance).map(Claim.class::cast)
@@ -133,18 +133,19 @@ class CommunityWriter {
                 selected.get(e.getValue() - 1).section(), e.getKey().quote())).toList();
         String request;
         try {
-            request = json.writeValueAsString(Map.of("question", question, "previousQuestions", previous,
-                    "draft", draft, "passages", snippets));
+            var input = previous.input(question, snippets);
+            input.put("draft", draft);
+            request = json.writeValueAsString(input);
         } catch (JsonProcessingException invalid) {
             throw new IllegalStateException("Could not encode draft", invalid);
         }
-        var tokens = generator.prompt().system(CHECK).user(request)
+        var tokens = generator.prompt().system(CHECK + previous.instructions(false)).user(request)
                 .options(DeepSeekChatOptions.builder().model(model).temperature(0.0).maxTokens(1024).build())
                 .stream().content();
         return decode(ClaimLines.modelFrames(tokens, streamText), subset, streamText, false, true);
     }
 
-    private String prompt(String question, List<String> previous, CommunityEvidence evidence, boolean overview) {
+    private String prompt(String question, DialogueMemory previous, CommunityEvidence evidence, boolean overview) {
         var passages = new ArrayList<Object>();
         var numbers = new LinkedHashMap<Long, Integer>();
         for (var block : evidence.blocks()) {
@@ -155,7 +156,7 @@ class CommunityWriter {
             else passages.add(new Material(article, row.title(), index, block.passage().text()));
         }
         try {
-            return json.writeValueAsString(Map.of("question", question, "previousQuestions", previous, "passages", passages));
+            return json.writeValueAsString(previous.input(question, passages));
         } catch (JsonProcessingException invalid) {
             throw new IllegalStateException("Could not encode materials", invalid);
         }

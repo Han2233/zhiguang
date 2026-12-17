@@ -60,10 +60,11 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
   const [opening, setOpening] = useState(!!savedId);
   const [openError, setOpenError] = useState("");
   const sourceHash = useRef("");
-  // Only explicitly bookmarked turns survive navigation. Follow-ups send prior questions only.
+  // Only explicitly bookmarked turns survive navigation.
   const [history, setHistory] = useState<Answer[]>([]);
   const [cited, setCited] = useState<{ turnId: number; index: number } | null>(null);
   const nextTurn = useRef(0);
+  const topicStartedAfter = useRef(0);
   const thread = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
   const controller = useRef<AbortController | null>(null);
@@ -109,6 +110,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
     forgetSource();
     setCited(null);
     setOpenError("");
+    if (!sameFocus(focus, next)) topicStartedAfter.current = nextTurn.current;
     setFocus(next);
     window.requestAnimationFrame(() => {
       const input = inputRef.current;
@@ -125,6 +127,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
     const affected = (item?: Attachment) => item?.kind === "comment" && (!commentId || item.id === commentId);
     const current = affected(answer?.focus);
     if (!current && !affected(focus) && !history.some(turn => affected(turn.focus))) return;
+    topicStartedAfter.current = nextTurn.current;
     if (affected(focus)) setFocus(undefined);
     if (current) {
       controller.current?.abort();
@@ -225,6 +228,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
     sourceHash.current = hash;
     followLatest.current = true;
     setDraft("");
+    topicStartedAfter.current = 0;
     setHistory(saved.slice(0, -1));
     setAnswer(saved.at(-1)!);
     setFocus(saved.at(-1)?.focus);
@@ -265,7 +269,9 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
     if (question === draft.trim()) setDraft("");
     const turnId = ++nextTurn.current;
     followLatest.current = true;
-    const previousQuestions = readingHistory(answer?.phase === "done" ? [...history, answer] : history, target);
+    const completed = answer?.phase === "done" ? [...history, answer] : history;
+    const { questions: previousQuestions, previousAnswers } = readingHistory(
+      completed.filter(turn => turn.id > topicStartedAfter.current), target);
     setFocus(target);
     if (answer?.phase === "done") setHistory(previous => [...previous, answer]);
     setAnswer({ id: turnId, question, focus: target, phase: "loading", claims: [], message: "正在读取原文…" });
@@ -276,7 +282,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
       const response = await fetch(getBaseUrl() + "/api/v1/knowposts/" + encodeURIComponent(id) + "/qa/answer?streamText=true", {
         method: "POST", credentials: "omit", signal,
         headers: { "Accept": "text/event-stream, application/json", "Content-Type": "application/json" },
-        body: JSON.stringify({ question, contentSha256, focus: focusReference(target), ...(previousQuestions.length ? { previousQuestions } : {}) })
+        body: JSON.stringify({ question, contentSha256, focus: focusReference(target), ...(previousQuestions.length ? { previousQuestions, previousAnswers } : {}) })
       });
       if (!response.ok) {
         const data = await response.json().catch(() => null);
@@ -313,6 +319,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
       setCited(null);
       const reason = error instanceof ArticleAnswerError ? error : new ArticleAnswerError("连接暂时不可用，请重试。");
       if (reason.lostFocus) {
+        topicStartedAfter.current = nextTurn.current;
         if (target?.kind === "comment") setHistory(turns => turns.filter(turn => !sameFocus(target, turn.focus)));
         setBookmark(null);
         setFocus(current => sameFocus(current, target) ? undefined : current);
@@ -341,6 +348,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
     controller.current = null;
     forgetSource();
     setCited(null);
+    topicStartedAfter.current = nextTurn.current;
     setHistory([]);
     setFocus(undefined);
     setOpenError("");

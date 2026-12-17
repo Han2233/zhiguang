@@ -1,3 +1,4 @@
+import { conversationHistory } from "./conversationHistory.ts";
 import { focusReference, validFocus, type ReadingFocus } from "./readingFocus.ts";
 import { articleClaim, type ArticleClaim } from "../services/articleAnswer.ts";
 import { searchClaim, searchSource, type SearchSource } from "../services/searchAnswerEvents.ts";
@@ -76,7 +77,6 @@ export function recoverReading(data: SavedChat, hash: string, source: string): R
 export function recoverSearch(data: SavedChat) {
   if (data.kind !== "search" || !Array.isArray(data.selected) || data.selected.length > 5) return invalid();
   const documents = new Map<string, SearchSource>();
-  const questions: string[] = [];
   let firstSources: SearchSource[] = [];
   const turns: SearchTurn[] = data.turns.map((turn, index) => {
     checkTurn(turn);
@@ -94,7 +94,6 @@ export function recoverSearch(data: SavedChat) {
         documents.set(source.postId, source);
       }
       if (documents.size !== sources.length || new Set(sources.map(item => item.postId)).size !== sources.length) return invalid();
-      questions.push(turn.question);
     } else if (documents.size) return invalid();
     return { id: index + 1, question: turn.question, insufficient: turn.insufficient, explanation: turn.explanation, sources,
       claims: turn.claims.map(claim => searchClaim(claim, sources)) };
@@ -102,15 +101,14 @@ export function recoverSearch(data: SavedChat) {
   const hasSourceFreeExplanation = turns.some(turn => !turn.sources.length && turn.explanation !== undefined);
   if (hasSourceFreeExplanation && (documents.size || data.selected.length)) return invalid();
   const general = hasSourceFreeExplanation;
-  if (general) questions.push(...turns.map(turn => turn.question));
   const selected = data.selected.map(post => {
     const source = documents.get(post?.id);
     if (!source) return invalid();
     return { id: source.postId, title: source.title };
   });
   const sources = Array.from(documents.values(), ({ postId, version, contentSha256 }) => ({ postId, version, contentSha256 }));
-  // The server retains the opening question and the two most recent ones. Never send stored answers back.
-  const request = { sources, ...(general ? { general: true as const } : {}), questions: questions.length > 3 ? [questions[0], ...questions.slice(-2)] : questions };
+  const request = { sources, ...(general ? { general: true as const } : {}),
+    ...conversationHistory(general ? turns : turns.filter(turn => turn.sources.length > 0)) };
   return { turns, selected, request };
 }
 

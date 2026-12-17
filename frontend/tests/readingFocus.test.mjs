@@ -8,7 +8,7 @@ const selection = { kind: "selection", quote: "借出 B07", line: 3, endLine: 3 
 const comment = { kind: "comment", id: "388302262587494400" };
 const response = { question: "什么意思？", explanation: "第一次借书。", phase: "done", claims: [], message: "" };
 
-test("follow-ups send only the uninterrupted topic, capped at its opening and last two questions", () => {
+test("follow-ups send only the uninterrupted topic, with all four recent questions", () => {
   const turns = [
     { question: "读这篇" },
     { focus: selection, question: "这是什么意思？" },
@@ -17,11 +17,11 @@ test("follow-ups send only the uninterrupted topic, capped at its opening and la
     { focus: comment, question: "怎么写？" },
     { focus: comment, question: "还有呢？" }
   ];
-  assert.deepEqual(readingHistory(turns, comment), ["为什么？", "怎么写？", "还有呢？"]);
-  assert.deepEqual(readingHistory(turns, { ...comment, id: "1" }), []);
-  assert.deepEqual(readingHistory(turns, selection), []);
-  assert.deepEqual(readingHistory(turns, undefined), []);
-  assert.deepEqual(readingHistory(turns.slice(0, 2), selection), ["这是什么意思？"]);
+  assert.deepEqual(readingHistory(turns, comment).questions, ["为什么？", "举个例子", "怎么写？", "还有呢？"]);
+  assert.deepEqual(readingHistory(turns, { ...comment, id: "1" }).questions, []);
+  assert.deepEqual(readingHistory(turns, selection).questions, []);
+  assert.deepEqual(readingHistory(turns, undefined).questions, []);
+  assert.deepEqual(readingHistory(turns.slice(0, 2), selection).questions, ["这是什么意思？"]);
 });
 
 test("saved focus keeps the exact Markdown reference and comment ID without reproducing the comment", () => {
@@ -45,4 +45,16 @@ test("invalid references cannot silently become whole-article chat", () => {
   assert.equal(answerError(0, "这条评论已不可见，请选另一条评论。").lostFocus, true);
   assert.equal(answerError(0, "无法核对这段划选，请重新选择。").lostFocus, true);
   assert.equal(answerError(0, "其他错误").lostFocus, false);
+});
+
+test("completed answer slots stay aligned and omit quotes and unfinished drafts", () => {
+  const turns = Array.from({ length: 35 }, (_, i) => ({
+    focus: comment, question: "问题" + i, claims: [{ text: "答复" + i, quote: "引用内容" }],
+    pendingText: "未提交的草稿"
+  }));
+  turns[34] = { ...turns[34], claims: [{ text: "字".repeat(1049) + "𠮷", quote: "引用内容" }] };
+  const prior = readingHistory([...turns, { focus: comment, question: "空回答", insufficient: true }], comment);
+  assert.deepEqual(prior.questions, ["问题0", ...Array.from({ length: 30 }, (_, i) => "问题" + (i + 5)), "空回答"]);
+  assert.deepEqual(prior.previousAnswers, ["答复0", ...Array.from({ length: 29 }, (_, i) => "答复" + (i + 5)), "字".repeat(1049), ""]);
+  assert.doesNotMatch(JSON.stringify(prior), /引用内容|未提交的草稿/);
 });

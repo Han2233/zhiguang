@@ -80,16 +80,17 @@ test("a failed write leaves the previous conversation readable; corrupt entries 
   assert.equal(readChat(storage, shelf, mark.id).data.turns[0].question, answer.question);
 });
 
-test("restore includes uncited documents and only the context questions, not prior answers", () => {
+test("restore includes uncited documents and the bounded questions and paired answer texts", () => {
   const selected = sources.map(row => ({ id: row.postId, title: row.title }));
-  const many = Array.from({ length: 12 }, (_, i) => ({ ...turn, id: i + 1, question: "问题" + i }));
+  const many = Array.from({ length: 36 }, (_, i) => ({ ...turn, id: i + 1, question: "问题" + i }));
   const restored = recoverSearch(searchChat(many, selected));
-  assert.equal(restored.turns.length, 12);
+  assert.equal(restored.turns.length, 36);
   assert.deepEqual(restored.selected, selected);
-  assert.deepEqual(restored.request.questions, ["问题0", "问题10", "问题11"]);
+  assert.deepEqual(restored.request.questions, ["问题0", ...Array.from({ length: 31 }, (_, i) => "问题" + (i + 5))]);
   assert.deepEqual(restored.request.sources, sources.map(({ postId, version, contentSha256 }) =>
     ({ postId, version, contentSha256 })));
-  assert.doesNotMatch(JSON.stringify(restored.request), /答案|思考|临时凭据/);
+  assert.deepEqual(restored.request.previousAnswers, Array(32).fill(turn.claims[0].text));
+  assert.doesNotMatch(JSON.stringify(restored.request), /思考|临时凭据/);
   assert.equal(restored.turns[0].contextId, undefined);
 });
 
@@ -150,7 +151,7 @@ test("restoring explanations keeps real dependencies and distinguishes general s
   assert.equal(recoverSearch(sourced).turns[0].explanation, explanation);
   const generalTurn = { ...turn, claims: [], sources: [], explanation };
   const general = searchChat([generalTurn], []);
-  assert.deepEqual(recoverSearch(general).request, { sources: [], general: true, questions: [turn.question] });
+  assert.deepEqual(recoverSearch(general).request, { sources: [], general: true, questions: [turn.question], previousAnswers: [explanation] });
   assert.throws(() => recoverSearch(searchChat([generalTurn, turn], [])), /已损坏/);
   assert.throws(() => recoverSearch(searchChat([generalTurn], [{ id: sources[0].postId, title: "已选" }])), /已损坏/);
 });

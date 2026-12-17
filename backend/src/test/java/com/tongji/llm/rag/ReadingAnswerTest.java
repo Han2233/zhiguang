@@ -307,6 +307,21 @@ class ReadingAnswerTest {
     }
 
     @Test
+    void aPriorAnswerMayResolveAPronounButCannotValidateItsOwnQuote() throws Exception {
+        allow();
+        var request = generate(Flux.just("{\"block\":2,\"text\":\"免费\",\"quote\":\"本周全部免费\"}"));
+        var events = service.answerForReader(17, "原文真的这么说吗？", SHA, true,
+                        List.of("上一问"), null, List.of("本周全部免费"))
+                .collectList().block(Duration.ofSeconds(4));
+        assertFalse(events.stream().anyMatch(e -> e.type().equals("claim") || e.type().equals("explanation")));
+        var payload = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(request).user(payload.capture());
+        var body = new ObjectMapper().readTree(payload.getValue());
+        assertEquals("本周全部免费", body.get("previousAnswers").get(0).asText());
+        assertFalse(body.path("passages").toString().contains("本周全部免费"));
+    }
+
+    @Test
     void uncitedExplanationsAreRejectedForExplicitSourceChecks() {
         allow();
         generate(Flux.just("{\"explanation\":\"作者说要选甲。\"}"));

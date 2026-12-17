@@ -7,6 +7,7 @@ import com.tongji.llm.rag.ReadingEvent;
 import com.tongji.llm.rag.ReadingFocus;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
@@ -27,15 +28,21 @@ public class KnowPostRagController {
 
     public record ReadingRequest(@NotBlank @Size(max = 400) String question,
                                  @NotBlank @Pattern(regexp = "(?i)[a-f0-9]{64}") String contentSha256,
-                                 @Size(max = 3) List<@NotBlank @Size(max = 400) String> previousQuestions,
-                                 JsonNode focus) {}
+                                 @Size(max = 32) List<@NotBlank @Size(max = 400) String> previousQuestions,
+                                 JsonNode focus,
+                                 @Size(max = 32) List<@NotNull @Size(max = 1050) String> previousAnswers) {
+        public ReadingRequest(String question, String contentSha256, List<String> previousQuestions, JsonNode focus) {
+            this(question, contentSha256, previousQuestions, focus, null);
+        }
+    }
 
     @PostMapping(value = "/{id}/qa/answer", produces = MediaType.TEXT_EVENT_STREAM_VALUE,
             consumes = MediaType.APPLICATION_JSON_VALUE)
     public Flux<ReadingEvent> answer(@PathVariable("id") long id, @Valid @RequestBody ReadingRequest body,
                                      @RequestParam(name = "streamText", defaultValue = "false") boolean streamText) {
         return ragQueryService.answerForReader(id, body.question(), body.contentSha256(), streamText,
-                body.previousQuestions() == null ? List.of() : body.previousQuestions(), ReadingFocus.parse(body.focus()));
+                body.previousQuestions() == null ? List.of() : body.previousQuestions(), ReadingFocus.parse(body.focus()),
+                body.previousAnswers());
     }
 
     /**

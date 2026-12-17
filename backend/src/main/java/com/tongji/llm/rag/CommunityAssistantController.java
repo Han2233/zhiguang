@@ -43,8 +43,13 @@ public class CommunityAssistantController {
                                 @NotBlank @Pattern(regexp = SHA256) String version,
                                 @NotBlank @Pattern(regexp = SHA256) String contentSha256) {}
     public record Restore(@NotNull @Size(max = 100) List<@NotNull @Valid RestoreSource> sources,
-                          @NotNull @Size(min = 1, max = 8) List<@NotBlank @Size(max = 400) String> questions,
-                          Boolean general) {}
+                          @NotNull @Size(min = 1, max = DialogueMemory.LIMIT) List<@NotBlank @Size(max = 400) String> questions,
+                          Boolean general,
+                          @Size(max = DialogueMemory.LIMIT) List<@NotNull @Size(max = 1050) String> previousAnswers) {
+        public Restore(List<RestoreSource> sources, List<String> questions, Boolean general) {
+            this(sources, questions, general, null);
+        }
+    }
 
     @PostMapping(value = "/answers", produces = MediaType.TEXT_EVENT_STREAM_VALUE, consumes = MediaType.APPLICATION_JSON_VALUE)
     public Flux<CommunityAnswer> answer(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody Ask request,
@@ -85,7 +90,10 @@ public class CommunityAssistantController {
         }
         if (sources.stream().map(SavedSource::postId).distinct().count() != sources.size()) throw invalid();
 
-        return assistant.restore(owner, sources, request.questions().stream().map(String::strip).toList())
+        var questions = request.questions().stream().map(String::strip).toList();
+        var restored = request.previousAnswers() == null ? assistant.restore(owner, sources, questions)
+                : assistant.restore(owner, sources, questions, request.previousAnswers());
+        return restored
                 .<Map<String, Object>>map(id -> Map.of("valid", true, "contextId", id))
                 .defaultIfEmpty(Map.of("valid", false));
     }

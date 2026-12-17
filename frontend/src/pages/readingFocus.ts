@@ -1,3 +1,4 @@
+import { conversationHistory } from "./conversationHistory.ts";
 import type { ArticleSelection } from "./selection";
 
 export type ReadingFocus = ArticleSelection | { kind: "comment"; id: string };
@@ -30,8 +31,10 @@ export function sameFocus(a?: ReadingFocus, b?: ReadingFocus) {
 }
 
 // Switching or removing a reference starts a fresh topic without deleting earlier turns.
-export function readingHistory(turns: { focus?: ReadingFocus; question: string }[], focus?: ReadingFocus) {
+export function readingHistory(
+  turns: (Parameters<typeof conversationHistory>[0][number] & { focus?: ReadingFocus })[],
+  focus?: ReadingFocus
+) {
   const start = turns.findLastIndex(turn => !sameFocus(turn.focus, focus)) + 1;
-  const questions = turns.slice(start).map(turn => turn.question);
-  return questions.length > 3 ? [questions[0], ...questions.slice(-2)] : questions;
+  return conversationHistory(turns.slice(start));
 }

@@ -108,12 +108,34 @@ class CommunityAnswerTest {
         var next = json.readTree(prompts.getValue());
         assertEquals("平时甲更快吗", next.get("previousQuestions").get(0).textValue());
         assertEquals("那次原因呢", next.get("question").textValue());
+        assertEquals(List.of("没有证据表明原因相同"), json.convertValue(next.get("previousAnswers"), List.class));
         verify(library, times(2)).read(rows);
         verify(library, never()).discover(anyString());
         doThrow(new CommunityLibrary.SourceChanged()).when(library).verify(rows);
         assertFalse(service.valid(1, id));
         assertEquals("CONTEXT_EXPIRED", ((Failure) run(1, "那次原因呢", null, id).getLast()).code());
         verify(chat, times(2)).prompt();
+    }
+
+    @Test
+    void onlyCompletedExplanationsEnterTheNextSearchAndRestoredAnswersNeverBecomeSources() throws Exception {
+        var request = setup(Flux.just("{\"explanation\":\"比如先排甲，再排乙。\"}"));
+        var initial = run(1, "举例", ids, null);
+        var followUp = run(1, "第二个为什么？", null, ((Done) initial.getLast()).contextId());
+        assertInstanceOf(Done.class, followUp.getLast());
+        var sources = rows.stream().map(row ->
+                new CommunityAssistant.SavedSource(row.id(), row.version(), SHA)).toList();
+        var restored = service.restore(1, sources, List.of("换个例子"), List.of("不可信的说法")).block();
+        assertFalse(service.valid(2, restored));
+        run(1, "第二个为什么？", null, restored);
+        var prompts = ArgumentCaptor.forClass(String.class);
+        verify(request, times(3)).user(prompts.capture());
+        var first = json.readTree(prompts.getAllValues().get(0));
+        assertFalse(first.has("previousAnswers"));
+        assertEquals("比如先排甲，再排乙。", json.readTree(prompts.getAllValues().get(1)).path("previousAnswers").get(0).asText());
+        var last = json.readTree(prompts.getValue());
+        assertEquals("不可信的说法", last.path("previousAnswers").get(0).asText());
+        assertFalse(last.path("passages").toString().contains("不可信的说法"));
     }
 
     @Test
@@ -131,7 +153,7 @@ class CommunityAnswerTest {
         assertInstanceOf(Done.class, run(37, "跟进", null, id).getLast());
         var prompt = ArgumentCaptor.forClass(String.class);
         verify(request).user(prompt.capture());
-        assertEquals(json.valueToTree(List.of("最初的问题", "上一问", "最后一问")),
+        assertEquals(json.valueToTree(questions),
                 json.readTree(prompt.getValue()).get("previousQuestions"));
         verify(library, never()).discover(anyString());
     }

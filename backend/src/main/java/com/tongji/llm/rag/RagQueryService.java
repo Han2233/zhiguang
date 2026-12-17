@@ -29,7 +29,6 @@ import reactor.core.scheduler.Schedulers;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Semaphore;
@@ -103,7 +102,7 @@ public class RagQueryService {
         if (maxTokens < 1 || maxTokens > 2048) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请检查问题和请求范围");
         }
-        return request(id, question, pageSha, topK, new Budget(maxTokens, maxTokens), streamText, previousQuestions, focus);
+        return request(id, question, pageSha, topK, new Budget(maxTokens, maxTokens), streamText, new DialogueMemory(previousQuestions, null), focus);
     }
 
     // DeepSeek counts reasoning in the output budget. Give long overviews headroom
@@ -112,23 +111,26 @@ public class RagQueryService {
 
     public Flux<ReadingEvent> answerForReader(long id, String question, String pageSha, boolean streamText,
                                               List<String> previousQuestions, ReadingFocus focus) {
-        return request(id, question, pageSha, 8, new Budget(2048, 4096), streamText, previousQuestions, focus);
+        return answerForReader(id, question, pageSha, streamText, previousQuestions, focus, null);
+    }
+
+    public Flux<ReadingEvent> answerForReader(long id, String question, String pageSha, boolean streamText,
+                                              List<String> previousQuestions, ReadingFocus focus, List<String> previousAnswers) {
+        return request(id, question, pageSha, 8, new Budget(2048, 4096), streamText,
+                new DialogueMemory(previousQuestions, previousAnswers), focus);
     }
 
     private Flux<ReadingEvent> request(long id, String question, String pageSha, int topK, Budget budget,
-                                       boolean streamText, List<String> previousQuestions, ReadingFocus focus) {
+                                       boolean streamText, DialogueMemory history, ReadingFocus focus) {
         if (id <= 0 || question == null || question.isBlank() || question.length() > 400
-                || previousQuestions == null || previousQuestions.size() > 3
-                || previousQuestions.stream().anyMatch(q -> q == null || q.isBlank() || q.length() > 400)
                 || topK < 1 || topK > 8) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请检查问题和请求范围");
         }
-        List<String> history = previousQuestions.stream().map(String::strip).toList();
         return Flux.defer(() -> {
             if (!enabled) return Flux.just(ReadingEvent.message("error", "伴读暂时关闭，仍可阅读原文。"));
             if (!slots.tryAcquire()) return Flux.just(ReadingEvent.message("error", "同时提问的人较多，请稍后再试。"));
             return Flux.just(ReadingEvent.message("progress", "正在核对原文…"))
-                    .concatWith(Flux.defer(() -> prepare(id, question.strip(), pageSha, topK, budget, streamText, history, focus))
+                    .concatWith(Flux.defer(() -> prepare(id, question.strip(), pageSha, topK, budget, streamText, history.relevant(question), focus))
                             .subscribeOn(Schedulers.boundedElastic()))
                     .concatWithValues(ReadingEvent.message("done", null))
                     .timeout(Duration.ofSeconds(40))
@@ -146,7 +148,7 @@ public class RagQueryService {
     }
 
     private Flux<ReadingEvent> prepare(long id, String question, String pageSha, int topK, Budget budget,
-                                       boolean streamText, List<String> history, ReadingFocus focus) {
+                                       boolean streamText, DialogueMemory history, ReadingFocus focus) {
         KnowPostSource source = current(id);
         String sha = source.contentSha256();
         if (sha == null || !sha.matches("[a-fA-F0-9]{64}")) throw new SourceChanged();
@@ -159,7 +161,7 @@ public class RagQueryService {
         boolean overview = focus == null && (longArticle
                 ? ReadingRetrieval.isSummary(question) : CommunityRanker.isSummary(question));
         boolean independent = !overview && focus == null && !body.isBlank()
-                && AssistantDialogue.independentDefinition(question, history, List.of(body));
+                && AssistantDialogue.independentDefinition(question, history.questions(), List.of(body));
         ReadingRetrieval.Summary summary = overview && longArticle ? ReadingRetrieval.summary(body, question) : null;
         List<ReadingPassage> supplied;
         if (focus instanceof ReadingFocus.Selection selection) {
@@ -172,7 +174,7 @@ public class RagQueryService {
         } else if (!longArticle) {
             supplied = ReadingPassage.split(body);
         } else {
-            String query = AssistantDialogue.retrievalQuery(question, history);
+            String query = AssistantDialogue.retrievalQuery(question, history.questions());
             if (comment != null) {
                 // Never forward comment text to the vector provider. Restrict the supplemental
                 // lookup to this verified article, using the selected comment and its branch.
@@ -198,8 +200,7 @@ public class RagQueryService {
         }
         String prompt;
         try {
-            Map<String, Object> input = new LinkedHashMap<>(Map.of(
-                    "question", question, "previousQuestions", history, "passages", materials));
+            var input = history.input(question, materials);
             if (focus instanceof ReadingFocus.Selection selection) {
                 input.put("selectedText", selection.quote());
             }
@@ -250,7 +251,7 @@ public class RagQueryService {
         // fact checks. Only clear requests to explain a selection use the fast client.
         ChatClient generator = focus instanceof ReadingFocus.Selection && focusedClient != null
                 && ReadingFocus.Selection.asksForExplanation(question) ? focusedClient : chatClient;
-        Flux<String> tokens = generator.prompt().system(system).user(prompt)
+        Flux<String> tokens = generator.prompt().system(system + history.instructions(!requireSources)).user(prompt)
                 .options(DeepSeekChatOptions.builder().model(model).temperature(0.2)
                         .maxTokens(summary == null ? budget.standard() : budget.longOverview()).build())
                 .stream().content();
