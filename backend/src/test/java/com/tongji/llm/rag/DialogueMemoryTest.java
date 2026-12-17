@@ -38,6 +38,18 @@ class DialogueMemoryTest {
     }
 
     @Test
+    void preservesTheDecisionAsWellAsTheListDespiteQuestionsAboutOtherActivities() {
+        var memory = new DialogueMemory(List.of("参加社团"), null)
+                .append("有哪些活动", "第一是游泳，第二是攀岩。")
+                .append("我选第二个。", "好，攀岩。");
+        for (int i = 0; i < 14; i++) memory = memory.append("游泳在哪里报名？", "活动中心");
+        var view = memory.relevant("到哪里集合？");
+        assertEquals("有哪些活动", view.questions().get(1));
+        assertEquals("我选第二个。", view.questions().get(2));
+        assertEquals("好，攀岩。", view.answers().get(2));
+    }
+
+    @Test
     void capsAnswerExcerptsWithoutSplittingAnEmojiAndKeepsFirstAndLatest() {
         var memory = new DialogueMemory(List.of("首问"), List.of("😀".repeat(525)));
         for (int i = 1; i < 45; i++) memory = memory.append("问题" + i, "😀".repeat(600));
