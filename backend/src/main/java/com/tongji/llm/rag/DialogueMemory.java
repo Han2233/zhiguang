@@ -9,17 +9,18 @@ import java.util.regex.Pattern;
 /** One conversation only. Neither side of the transcript grants access to a source. */
 record DialogueMemory(List<String> questions, List<String> answers) {
     static final int LIMIT = 32;
-    private static final int MODEL_TURNS = 8;
+    private static final int SELECTED_TURNS = 8;
+    private static final int CHAR_BUDGET = 2400;
     private static final int MAX_ANSWER = 1050;
     private static final Pattern RESET = Pattern.compile(
             "^(?:我们|那)?(?:换个话题|换一个话题|另一个问题|重新开始|先不聊|前面的?都?作废|忘掉前面)");
     private static final Pattern FOLLOW_UP = Pattern.compile(
             "刚才|之前|前面|刚刚|上次|原来|改成|改完|照旧|那个|这个|这套|那套|你说|你提|不变|其余|第[一二三四五六七八九十0-9]");
     private static final Pattern UPDATE = Pattern.compile(
-            "更正|纠正|其实|说错|改[为成到用去选]|改主意|换[成为到]|取消|作废|不要|不再|放弃|不去了|最后决定|最终|确定|定了|决定|选了|就选|只[能要考虑]|记住|记一下|预算|必须|不能|已经");
+            "更正|纠正|其实|说错|改(?!善|进|造|革)|改主意|换[成为到]|取消|作废|不要|不再|放弃|不去了|最后决定|最终|确定|定了|决定|选了|就选|只[能要考虑]|记住|记一下|预算|必须|不能|已经");
     // A declared preference usually matters more than a later question about an alternative.
     private static final Pattern CHOICE = Pattern.compile(
-            "(?:我[们俩]?|他|她|孩子|家人|就|只|还是|已经)(?:打算|决定|选择?|想[要做去学参加]|要去|报了|订了|定了|挑|用|做|拿|去)|就好[。！]?$");
+            "(?:我[们俩]?|他|她|孩子|家人|就|只|还是|已经)(?:打算|决定|选择?|想[要做去学参加]|要去|报了|订了|定了|挑|用|做|拿|去)|^选|就好[。！]?$");
     private static final Pattern ORDER = Pattern.compile("第[一二三四五六七八九十0-9]|前者|后者|上一个|下一个|顺序|清单|选项");
     private static final Pattern LIST = Pattern.compile("第一|其次|第二|一是|二是|[①②]|[12一二][、.．)）]|[；;].+[；;]|\\n");
     private static final String RULES = """
@@ -60,7 +61,11 @@ record DialogueMemory(List<String> questions, List<String> answers) {
     // follow-up: a user can return to a topic that was irrelevant one turn ago.
     DialogueMemory relevant(String question) {
         int n = questions.size();
-        if (n <= MODEL_TURNS) return this;
+        if (n <= SELECTED_TURNS) return this;
+        // A run of short messages costs less than a few long replies. Don't discard a
+        // middle turn merely because the reader sent many short follow-ups.
+        int chars = questions.stream().mapToInt(String::length).sum() + answers.stream().mapToInt(String::length).sum();
+        if (chars <= CHAR_BUDGET) return this;
         var kept = new TreeSet<>(List.of(0, n - 3, n - 2, n - 1));
         var relevance = CommunityRanker.passageScorer(question);
         boolean ordinal = ORDER.matcher(question).find();
@@ -78,7 +83,7 @@ record DialogueMemory(List<String> questions, List<String> answers) {
         }
         candidates.stream().sorted(Comparator.comparingDouble(Candidate::score)
                         .thenComparingInt(Candidate::index).reversed())
-                .limit(MODEL_TURNS - kept.size()).forEach(c -> kept.add(c.index()));
+                .limit(SELECTED_TURNS - kept.size()).forEach(c -> kept.add(c.index()));
         return new DialogueMemory(kept.stream().map(questions::get).toList(), kept.stream().map(answers::get).toList());
     }
 
@@ -96,12 +101,15 @@ record DialogueMemory(List<String> questions, List<String> answers) {
         payload.put("question", question);
         payload.put("previousQuestions", questions);
         if (answers.stream().anyMatch(a -> !a.isEmpty())) {
-            int budget = 2400;
             var snippets = new ArrayList<>(answers);
-            for (int i = answers.size() - 1; i >= 0; i--) {
-                String text = excerpt(answers.get(i), budget - i * 180);
-                snippets.set(i, text);
-                budget -= text.length();
+            if (answers.stream().mapToInt(String::length).sum() > CHAR_BUDGET) {
+                int budget = CHAR_BUDGET;
+                int reserved = Math.min(180, budget / answers.size());
+                for (int i = answers.size() - 1; i >= 0; i--) {
+                    String text = excerpt(answers.get(i), budget - i * reserved);
+                    snippets.set(i, text);
+                    budget -= text.length();
+                }
             }
             payload.put("previousAnswers", snippets);
         }

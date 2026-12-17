@@ -26,13 +26,13 @@ class DialogueMemoryTest {
         var first = new DialogueMemory(List.of("我想去海边"), null);
         var conversation = first.append("帮我列两种方案", "第一，坐船；第二，骑车。")
                 .append("我就选第二个", "好").append("出发改成周二", "周二出发");
-        for (int i = 0; i < 17; i++) conversation = conversation.append("沿途风景" + i, "景色" + i);
+        for (int i = 0; i < 17; i++) conversation = conversation.append("沿途风景" + i, "景色" + i + "介绍".repeat(100));
         var view = conversation.relevant("按第二个安排，哪天出发？");
         assertEquals(8, view.questions().size());
         assertEquals(List.of("我想去海边", "帮我列两种方案", "我就选第二个", "出发改成周二"),
                 view.questions().subList(0, 4));
         assertEquals("第一，坐船；第二，骑车。", view.answers().get(1));
-        assertEquals("景色16", view.answers().getLast());
+        assertTrue(view.answers().getLast().startsWith("景色16"));
         assertEquals(21, conversation.questions().size());
         assertEquals(1, first.questions().size());
     }
@@ -42,11 +42,21 @@ class DialogueMemoryTest {
         var memory = new DialogueMemory(List.of("参加社团"), null)
                 .append("有哪些活动", "第一是游泳，第二是攀岩。")
                 .append("我选第二个。", "好，攀岩。");
-        for (int i = 0; i < 14; i++) memory = memory.append("游泳在哪里报名？", "活动中心");
+        for (int i = 0; i < 14; i++) memory = memory.append("游泳在哪里报名？", "活动中心".repeat(50));
         var view = memory.relevant("到哪里集合？");
         assertEquals("有哪些活动", view.questions().get(1));
         assertEquals("我选第二个。", view.questions().get(2));
         assertEquals("好，攀岩。", view.answers().get(2));
+    }
+
+    @Test
+    void keepsEveryShortTurnWhenTheEntireConversationFitsEvenAtTheWindowLimit() {
+        var memory = new DialogueMemory(List.of("办理手续"), List.of("先取号"));
+        for (int i = 1; i < 32; i++) memory = memory.append("第" + i + "步", "到" + i + "号窗口");
+        var view = memory.relevant("上次说的那步呢？");
+        assertEquals(memory, view);
+        assertEquals(memory.answers(), view.input("继续", List.of()).get("previousAnswers"));
+        assertEquals(32, view.questions().size());
     }
 
     @Test
