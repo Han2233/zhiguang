@@ -26,7 +26,7 @@ class DialogueMemoryTest {
         var first = new DialogueMemory(List.of("我想去海边"), null);
         var conversation = first.append("帮我列两种方案", "第一，坐船；第二，骑车。")
                 .append("我就选第二个", "好").append("出发改成周二", "周二出发");
-        for (int i = 0; i < 17; i++) conversation = conversation.append("沿途风景" + i, "景色" + i + "介绍".repeat(100));
+        for (int i = 0; i < 17; i++) conversation = conversation.append("沿途风景".repeat(50) + i, "景色" + i + "介绍".repeat(100));
         var view = conversation.relevant("按第二个安排，哪天出发？");
         assertEquals(8, view.questions().size());
         assertEquals(List.of("我想去海边", "帮我列两种方案", "我就选第二个", "出发改成周二"),
@@ -57,6 +57,20 @@ class DialogueMemoryTest {
         assertEquals(memory, view);
         assertEquals(memory.answers(), view.input("继续", List.of()).get("previousAnswers"));
         assertEquals(32, view.questions().size());
+    }
+
+    @Test
+    void verboseAnswersAreTrimmedSeparatelyWithoutDroppingUserCorrections() {
+        var memory = new DialogueMemory(List.of("去展览", "下午场，两个人。"), List.of("好", "已记下。"));
+        for (int i = 0; i < 26; i++) memory = memory.append("展品" + i, "展品说明".repeat(200));
+        var view = memory.relevant("我们什么时候去？");
+        assertEquals(memory.questions(), view.questions());
+        assertEquals(28, view.answers().size());
+        assertEquals(8, view.answers().stream().filter(a -> !a.isEmpty()).count());
+        var replies = (List<?>) view.input("上次的安排？", List.of()).get("previousAnswers");
+        assertEquals("", replies.get(1));
+        assertTrue(replies.stream().mapToInt(t -> t.toString().length()).sum() <= 2400);
+        assertEquals(memory.answers().getLast(), replies.getLast());
     }
 
     @Test

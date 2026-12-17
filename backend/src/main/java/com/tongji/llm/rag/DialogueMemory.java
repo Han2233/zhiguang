@@ -10,7 +10,8 @@ import java.util.regex.Pattern;
 record DialogueMemory(List<String> questions, List<String> answers) {
     static final int LIMIT = 32;
     private static final int SELECTED_TURNS = 8;
-    private static final int CHAR_BUDGET = 2400;
+    private static final int QUESTION_BUDGET = 3200;
+    private static final int ANSWER_BUDGET = 2400;
     private static final int MAX_ANSWER = 1050;
     private static final Pattern RESET = Pattern.compile(
             "^(?:我们|那)?(?:换个话题|换一个话题|另一个问题|重新开始|先不聊|前面的?都?作废|忘掉前面)");
@@ -62,10 +63,9 @@ record DialogueMemory(List<String> questions, List<String> answers) {
     DialogueMemory relevant(String question) {
         int n = questions.size();
         if (n <= SELECTED_TURNS) return this;
-        // A run of short messages costs less than a few long replies. Don't discard a
-        // middle turn merely because the reader sent many short follow-ups.
-        int chars = questions.stream().mapToInt(String::length).sum() + answers.stream().mapToInt(String::length).sum();
-        if (chars <= CHAR_BUDGET) return this;
+        // A verbose assistant should never push a short user decision out of the window.
+        boolean keepQuestions = questions.stream().mapToInt(String::length).sum() <= QUESTION_BUDGET;
+        if (keepQuestions && answers.stream().mapToInt(String::length).sum() <= ANSWER_BUDGET) return this;
         var kept = new TreeSet<>(List.of(0, n - 3, n - 2, n - 1));
         var relevance = CommunityRanker.passageScorer(question);
         boolean ordinal = ORDER.matcher(question).find();
@@ -84,6 +84,11 @@ record DialogueMemory(List<String> questions, List<String> answers) {
         candidates.stream().sorted(Comparator.comparingDouble(Candidate::score)
                         .thenComparingInt(Candidate::index).reversed())
                 .limit(SELECTED_TURNS - kept.size()).forEach(c -> kept.add(c.index()));
+        if (keepQuestions) {
+            var replies = new ArrayList<>(Collections.nCopies(n, ""));
+            for (int index : kept) replies.set(index, answers.get(index));
+            return new DialogueMemory(questions, replies);
+        }
         return new DialogueMemory(kept.stream().map(questions::get).toList(), kept.stream().map(answers::get).toList());
     }
 
@@ -102,11 +107,14 @@ record DialogueMemory(List<String> questions, List<String> answers) {
         payload.put("previousQuestions", questions);
         if (answers.stream().anyMatch(a -> !a.isEmpty())) {
             var snippets = new ArrayList<>(answers);
-            if (answers.stream().mapToInt(String::length).sum() > CHAR_BUDGET) {
-                int budget = CHAR_BUDGET;
-                int reserved = Math.min(180, budget / answers.size());
+            if (answers.stream().mapToInt(String::length).sum() > ANSWER_BUDGET) {
+                int budget = ANSWER_BUDGET;
+                int remaining = (int) answers.stream().filter(a -> !a.isEmpty()).count();
+                int reserved = Math.min(180, budget / remaining);
                 for (int i = answers.size() - 1; i >= 0; i--) {
-                    String text = excerpt(answers.get(i), budget - i * reserved);
+                    if (answers.get(i).isEmpty()) continue;
+                    remaining--;
+                    String text = excerpt(answers.get(i), budget - remaining * reserved);
                     snippets.set(i, text);
                     budget -= text.length();
                 }
