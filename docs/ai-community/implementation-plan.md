@@ -1,6 +1,6 @@
 # 从现有单篇问答到社区助手
 
-[两分钟产品演示](README.md) · [12 道开发题与验收](evaluation.md)
+[两分钟产品演示](README.md) · [12 道开发题与验收](evaluation.md) · [工程化与验收计划](engineering-plan.md)
 
 ## 什么时候给原文，什么时候举例子
 
@@ -9,7 +9,7 @@
 ## 回答如何核对依据
 
 - 文章伴读、划词、私下问、普通跨文问答和公开 @知光 共用[原文分段](../../backend/src/main/java/com/tongji/llm/rag/EvidenceSpans.java)。在本次允许读取的片段内按标点和换行切分，每段最多 200 个 UTF-16 单元。模型选择编号，后端从当次材料提取原文、行号和来源。多引文里一个编号越界或重复就舍弃整句。公开比较需覆盖两篇。兼容旧版逐字摘引格式。
-- [长文伴读](../../backend/src/main/java/com/tongji/llm/rag/RagQueryService.java)的网页问答在正文超过 8,000 个 UTF-16 单元、有带引文的草稿且未指定划词或评论时进行一次复核。可用 `zhiguang.qa.review-long=false` 关闭。先检查来源仍有效，再仅把草稿、所引原句及本轮问题和对话上下文交给复核。读者只看到终稿流。复核上限 1,536 tokens。旧 GET 和独立概念解释沿用一次生成。
+- [长文伴读](../../backend/src/main/java/com/tongji/llm/rag/RagQueryService.java)的网页问答在正文超过 8,000 个 UTF-16 单元、有带引文的草稿且未指定划词或评论时进行一次复核。可用 `zhiguang.qa.review-long=false` 关闭。先检查来源仍有效，再仅把草稿、所引原句及本轮问题和对话上下文交给复核。读者只看到终稿流。复核上限 3,072 tokens，推理与输出共用。旧 GET 和独立概念解释沿用一次生成。
 - [批量搜索](../../backend/src/main/java/com/tongji/llm/rag/CommunityWriter.java)复核具体问题时，允许从首轮已提供的材料里补充同篇证据，每篇最多 2 段，共最多 6 段。文章范围和模型调用次数不变。
 - [评论总结](../../backend/src/main/java/com/tongji/llm/rag/DiscussionWriter.java)会比对每个要点和所附原话中的时刻。时刻没有依据时，只对第一个存疑要点额外复核一次，限 7 秒且共用 40 秒总预算，复核后不合格的点舍弃。规则只识别部分时间写法，无法保证时间一定配对了正确的事件。
 - [创作摘要](../../backend/src/main/java/com/tongji/llm/service/impl/KnowPostDescriptionServiceImpl.java)要求 1 至 3 处能在正文中找到的摘录。摘要最多 50 个 Unicode 码点，超长或格式、原文检查不通过只再生成一次。摘录不展示给用户。以上检查都不能保证原话足以支持模型的推理。见[对照结果](reliability-evaluation-20261217.md)。
