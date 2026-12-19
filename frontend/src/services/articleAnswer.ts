@@ -1,3 +1,4 @@
+import { dispatchMessage } from "./dispatchMessage.ts";
 import { IncompleteEventStreamError, readSseJson } from "./readSseJson.ts";
 
 export type ArticleClaim = { type: "claim"; text: string; quote: string; line: number; endLine: number };
@@ -23,6 +24,8 @@ export function answerError(status: number, message: unknown): ArticleAnswerErro
   if (message === "这条评论已不可见，请选另一条评论。" || message === "无法核对这段划选，请重新选择。" ||
       message === "划选或评论的请求格式有误。") return new ArticleAnswerError(message, false, true);
   if (status === 409 || message === refreshText) return new ArticleAnswerError(refreshText, true);
+  const busy = dispatchMessage(message);
+  if (busy && (status === 0 || status === 429)) return new ArticleAnswerError(busy);
   if (status === 429) return new ArticleAnswerError("提问有些频繁，请稍后重试。");
   if ([401, 403, 404].includes(status)) return new ArticleAnswerError("这篇文章暂时无法公开伴读，请刷新正文。", true);
   if (status === 400) return new ArticleAnswerError("请确认问题在 1 至 400 字以内，再试一次。");

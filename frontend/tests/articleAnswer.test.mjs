@@ -159,3 +159,9 @@ test("an article explanation commits streamed text without inventing a citation"
     await assert.rejects(events([...invalid, done].map(frame).join("")), /完整核对/);
   }
 });
+
+test("reader keeps safe throttle messages distinct from model failure", () => {
+  const text = "提问有点快，稍等片刻再试吧。";
+  assert.equal(answerError(0, text).message, text);
+  assert.doesNotMatch(answerError(0, "provider detail").message, /provider detail/);
+});

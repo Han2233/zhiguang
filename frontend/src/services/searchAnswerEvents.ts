@@ -1,3 +1,4 @@
+import { dispatchMessage } from "./dispatchMessage.ts";
 import { readSseJson } from "./readSseJson.ts";
 
 export type SearchSource = {
@@ -30,11 +31,11 @@ export class SearchAnswerError extends Error {
   }
 }
 
-export function searchAnswerError(status: number, code: unknown): SearchAnswerError {
+export function searchAnswerError(status: number, code: unknown, text?: unknown): SearchAnswerError {
   if (status === 401) return new SearchAnswerError("登录状态已失效，请重新登录。", true, true);
   if (code === "SOURCE_CHANGED") return new SearchAnswerError("参考文章已经更新或撤回，请重新提问。", true);
   if (code === "CONTEXT_EXPIRED" || status === 409) return new SearchAnswerError("原回答已失效，请重新提问。", true);
-  if (code === "BUSY" || status === 429) return new SearchAnswerError("提问的人较多，请稍后重试。");
+  if (code === "BUSY" || status === 429) return new SearchAnswerError(dispatchMessage(text) ?? "提问的人较多，请稍后重试。");
   if (status === 403) return new SearchAnswerError("当前账号暂时无法使用问知光。", true);
   if (status === 400) return new SearchAnswerError("请确认问题在 1 至 400 字以内，并确认所选知文可用。");
   return new SearchAnswerError("暂时无法回答，请稍后重试。");
@@ -97,7 +98,7 @@ export async function readSearchAnswer(
       const event = record(value);
       switch (event.type) {
         case "error":
-          throw searchAnswerError(0, event.code);
+          throw searchAnswerError(0, event.code, event.text);
         case "progress":
           onEvent({ type: "progress", text: string(event.text) });
           break;

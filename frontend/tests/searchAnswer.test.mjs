@@ -123,3 +123,11 @@ test("accepts 100 distinct sources and a checked citation from the last article"
   assert.deepEqual(await read([scope, endClaim, done]), [scope, endClaim, done]);
   await assert.rejects(read([{ ...scope, sources: [...batch, { ...source, postId: "101" }] }, done]), /未能核对/);
 });
+
+test("busy events explain the account limit without displaying arbitrary provider errors", async () => {
+  const text = "上一条还在处理，等它答完再问吧。";
+  await assert.rejects(read([{ type: "error", code: "BUSY", text }]),
+    error => error instanceof SearchAnswerError && error.message === text && !error.invalidatesContext);
+  await assert.rejects(read([{ type: "error", code: "BUSY", text: "provider detail" }]),
+    error => error instanceof SearchAnswerError && !error.message.includes("provider detail"));
+});
