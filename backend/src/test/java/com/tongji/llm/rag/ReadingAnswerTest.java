@@ -555,6 +555,21 @@ class ReadingAnswerTest {
     }
 
     @Test
+    void recoverableVerificationReconnectsOnceAndNeverTrustsAnOldPublicDecision() {
+        allow();
+        generate(Flux.just(FIRST));
+        var disconnected = new org.springframework.dao.RecoverableDataAccessException("disconnected");
+        when(posts.findSourceById(17L, true)).thenReturn(article, article).thenThrow(disconnected).thenReturn(article);
+        assertEquals("done", digest(1, SHA).getLast().type());
+        when(posts.findSourceById(17L, true)).thenReturn(article).thenThrow(disconnected)
+                .thenReturn(source("published", "private", 2));
+        assertEquals(List.of("progress", "error"), digest(2, SHA).stream().map(ReadingEvent::type).toList());
+        when(posts.findSourceById(17L, true)).thenReturn(article).thenThrow(disconnected, disconnected).thenReturn(article);
+        assertEquals(List.of("progress", "error"), digest(3, SHA).stream().map(ReadingEvent::type).toList());
+        verify(chat, times(1)).prompt();
+    }
+
+    @Test
     void genericRequestsHistoryAndPrivateFocusNeverConsumeOrPopulateAPublicDigest() {
         allow();
         generate(Flux.just(FIRST));

@@ -62,10 +62,7 @@ final class PublicReadingSummaries {
                         .doOnCancel(() -> publish(key, flight, null, false, null));
             }
             trace.cache("summary_join");
-            long start = System.nanoTime();
-            return AiDispatch.waitForSummary(flight.asMono()
-                            .doOnTerminate(() -> trace.elapsed("cache_wait", start))
-                            .doOnCancel(() -> trace.elapsed("cache_wait", start)))
+            return AiDispatch.waitForSummary(AiTrace.timed("cache_wait", flight.asMono()))
                     .flatMapMany(events -> replay(events, verify))
                     // A disconnected leader cannot cancel the other readers. Elect one replacement
                     // using its own verified source, dispatcher ticket, generator and trace.

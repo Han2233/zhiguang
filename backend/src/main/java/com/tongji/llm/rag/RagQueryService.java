@@ -396,7 +396,15 @@ public class RagQueryService {
     }
 
     private KnowPostSource current(long id) {
-        KnowPostSource row = posts.findSourceById(id, revisions.supportsSourceRevision());
+        KnowPostSource row;
+        try {
+            row = posts.findSourceById(id, revisions.supportsSourceRevision());
+        } catch (org.springframework.dao.RecoverableDataAccessException brokenConnection) {
+            // Retry only this idempotent lookup on a fresh mapper session. Never reuse a prior
+            // permission check, retry the generation, or continue on a second read failure.
+            if (Thread.currentThread().isInterrupted()) throw brokenConnection;
+            row = posts.findSourceById(id, revisions.supportsSourceRevision());
+        }
         if (row == null || !row.isPublic()) throw new SourceChanged();
         return row;
     }
