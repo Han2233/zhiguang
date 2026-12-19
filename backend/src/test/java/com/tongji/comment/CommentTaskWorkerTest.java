@@ -2,6 +2,9 @@ package com.tongji.comment;
 
 import com.tongji.comment.CommentTasks.Job;
 import com.tongji.llm.rag.PublicCommentAnswer;
+import com.tongji.llm.observe.AiObservations;
+import com.tongji.llm.observe.AiTrace;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.tongji.llm.rag.PublicCommentAnswer.Result;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
@@ -15,6 +18,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.*;
 
 class CommentTaskWorkerTest {
@@ -80,6 +85,36 @@ class CommentTaskWorkerTest {
             verifyNoMoreInteractions(tasks);
         } finally {
             worker.stop();
+        }
+    }
+
+    @Test
+    void workerRecordsBothLeasesAndClearsTheThreadAfterFailure() {
+        var tasks = mock(CommentTasks.class);
+        var answer = mock(PublicCommentAnswer.class);
+        var meters = new SimpleMeterRegistry();
+        var job = job(7);
+        when(answer.answer(job.postId(), job.question(), job.trail())).thenAnswer(invocation -> {
+            assertTrue(AiTrace.current().enabled());
+            throw new IllegalStateException("mock model failure");
+        }).thenReturn(new Result("示例回复", List.of(), List.of()));
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(AiObservations.class, () -> new AiObservations(meters, true, java.util.Set.of()));
+            context.registerBean(CommentTaskWorker.class, () -> new CommentTaskWorker(tasks, answer));
+            context.refresh();
+            var worker = context.getBean(CommentTaskWorker.class);
+            worker.run(job);
+            assertFalse(AiTrace.current().enabled());
+            var nextLease = new Job(job.taskId(), 2, 2, job.postId(), job.triggerId(), job.rootId(),
+                    job.question(), job.parent(), job.root(), job.trail());
+            worker.run(nextLease);
+            assertFalse(AiTrace.current().enabled());
+            for (String outcome : List.of("success", "error")) {
+                assertEquals(1L, meters.get("zhiguang.ai.requests")
+                        .tags("entry", "public_comment", "outcome", outcome).timer().count());
+            }
+            verify(tasks).fail(job);
+            verify(tasks).succeed(eq(nextLease), any());
         }
     }
 

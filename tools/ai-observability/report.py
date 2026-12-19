@@ -1,6 +1,7 @@
 """Export safe AI observability fields from application logs."""
 import argparse
-from collections import defaultdict
+from collections import defaultdict, deque
+from dashboard import render
 import csv
 from datetime import datetime
 from decimal import Decimal
@@ -148,6 +149,7 @@ def writer(file, fields):
 def export(lines, output_dir):
     output_dir.mkdir(parents=True, exist_ok=True)
     groups = defaultdict(list)
+    recent = deque(maxlen=100)
     seen = set()
     invalid = duplicates = 0
     with (output_dir / 'requests.csv').open('w', encoding='utf-8', newline='') as requests, (
@@ -173,8 +175,10 @@ def export(lines, output_dir):
             request_csv.writerow(row)
             call_csv.writerows(attempts)
             groups[row['entry']].append(row)
+            recent.append((row, attempts))
     with (output_dir / 'summary.csv').open('w', encoding='utf-8', newline='') as summary:
         writer(summary, SUMMARY_FIELDS).writerows(summarize(groups))
+    render(output_dir, groups, recent, percentile)
     return len(seen), duplicates, invalid
 
 

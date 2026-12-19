@@ -40,6 +40,19 @@ class ReportTest(unittest.TestCase):
                     rows.append(list(csv.DictReader(stream)))
             return counts, *rows
 
+    def test_dashboard_handles_missing_usage_and_limits_rows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            logs = [logged(requestId=f'{n:032x}', reason='<script>not trusted</script>',
+                           calls=[{'seq': 1, 'phase': 'draft', 'result': 'cancelled'}]) for n in range(103)]
+            export(logs, target)
+            page = (target / 'index.html').read_text()
+            self.assertEqual(page.count('<details>'), 100)
+            self.assertNotIn('not trusted', page)
+            self.assertNotIn('A field that must never be exported', page)
+            self.assertIn('费用不明的调用共 103 次', page)
+            self.assertIn('已知估费<b>未知</b>', page)
+
     def test_unknown_usage_and_cost_remain_empty(self):
         known = json.loads(logged().split('AI_OBS ', 1)[1])['calls'][0]
         missing = {'seq': 2, 'phase': 'review', 'result': 'cancelled', 'costCny': None, 'input': None}
