@@ -53,6 +53,17 @@ class PublicCommentAnswerTest {
     }
 
     @Test
+    void aCasualCommentDoesNotMakeAnEditedQuoteValid() {
+        var evidence = CommunityEvidence.select(List.of(a), "等多久");
+        String reply = ONE.replace("甲等了十四分钟，原文没有说明原因。", "甲等了十四分钟呢。");
+        var result = service.verifyAnswer(reply, evidence, List.of(a.row()));
+        assertEquals("甲等了十四分钟呢。", result.body());
+        assertEquals("甲等了14分钟", result.citations().getFirst().quote());
+        String edited = reply.replace("甲等了14分钟", "甲等了14分钟呢");
+        assertThrows(IllegalStateException.class, () -> service.verifyAnswer(edited, evidence, List.of(a.row())));
+    }
+
+    @Test
     void onlyCurrentArticleIsReadAndReaderCommentsAreUntrustedContext() throws Exception {
         mocks(List.of(a));
         var spec = mockModel(Flux.just(ONE.substring(0, 21), ONE.substring(21)));

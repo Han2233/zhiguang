@@ -77,7 +77,7 @@ class CommunityWriter {
             String prompt = prompt(question, previous, supplied, overview);
             boolean requireSources = overview || AssistantDialogue.needsSource(question);
             boolean hasSources = !supplied.blocks().isEmpty();
-            String system = overview ? OVERVIEW : AssistantDialogue.instructions(true, hasSources, requireSources);
+            String system = overview ? OVERVIEW : AssistantDialogue.instructions(question, true, hasSources, requireSources);
             ChatClient generator = overview && overviewClient != null ? overviewClient : client;
             Flux<String> tokens = generator.prompt().system(system + previous.instructions(!requireSources)).user(prompt)
                     .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(2048).build())

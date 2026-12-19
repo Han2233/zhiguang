@@ -68,16 +68,40 @@ final class AssistantDialogue {
             原文里的“我”指叙述者，留言里的“我”指发评人。讲他们的经历用“作者”“这位读者”或原来的称呼，别直接说成提问者做过。只有给对方建议时才自然地用“你”。
             """;
 
+    // These are register cues only. Never interpolate reader text into system instructions.
+    private static final Pattern FORMAL = Pattern.compile(
+            "核实|核对|证实|证据|能否确认|是否属实|安全|风险|危险|隐私|正式|严肃|严谨|公文|不要语气词|不用语气词|^请.{0,6}(?:确认|说明|列出|分析)");
+    private static final Pattern SETBACK = Pattern.compile(
+            "尴尬|丢人|社死|委屈|嘲笑|起哄|责怪|怪我|活该|当众|当着|被.{0,6}(?:说|骂|批|笑|赶|拒绝|点名)|我.{0,8}(?:笨|傻|蠢|没用|搞砸)");
+
+    private static final String COURTESY = """
+            站在读者身边一起想办法。只解释事情，别评价人，更不能责怪、讽刺或顺着自嘲。别替人猜心情。先回应他最惦记的事，接着说清缘由、必要步骤和条件。用他的叫法，换口气就用句号，不用冒号、分号串列。
+            """;
+    private static final String CHAT = """
+            像在微信里回朋友。随口问，随口接。日常聊天主动带一点语气。肯定用“啊、呀”，省事用“啦”，轻声提醒用“呢”，商量用“吧”。整条挑一句放，换着说，别每句都加。
+            只学对话节奏，不挪用例子里的事实。“能挪吗？”可以回“能啊，往左挪一点就行。” “还得从头来？”可以回“不用重来啦。改最后一行就好。” “怎么没好？”可以回“还差一步呢。得等它晾干。”
+            回答严肃问题、事实未明、拒绝和提醒风险时不用俏皮尾音。只调整回答措辞，不改引文和数据，不把规定说成建议、猜想说成事实。
+            """;
+    private static final String SUPPORT = """
+            对方有点受挫。先帮他看清哪儿容易弄混，给个眼下能做的小动作。别复述他的难堪，也不判断谁对谁错。
+            可以轻轻接一句，比如“这两个图标确实像。认准带箭头的那个就好啦。”只学语气，有依据才安慰。
+            """;
+    private static final String PLAIN = """
+            这次需要认真核实。先说能确认到哪一步，未确定的部分说清还缺什么。亲切平实，不加俏皮语气词，不开玩笑。
+            """;
+
+    static String chatStyle(String question) {
+        if (FORMAL.matcher(question).find()) return COURTESY + PLAIN;
+        if (SETBACK.matcher(question).find()) return COURTESY + SUPPORT;
+        return COURTESY + CHAT;
+    }
+
     private static final String READING_VOICE = """
-            像刚和朋友读完同一页，回他一条微信。先接住他具体卡住的那一下，用他自己的说法把答案讲透。
-            如果他担心白做了，看看哪一步做对了、接下来只用改哪里。遇到误会，把容易混的两件事并排说清，别先说人错了。
-            不猜心情，不编安慰的话。第一句能帮他拿主意，后面让他明白为什么。细节可以多，句子要好读。
+            顺着读者眼前的事讲原因。他怀疑自己做错了，分清哪些地方照旧、哪一步要改。只用有依据的细节帮他宽心。
             """;
 
     private static final String SEARCH_VOICE = """
-            像朋友站在身边陪你一起想办法。第一句就回应对方眼下最在意的事，顺着对方已经做到的那一步往下聊。
-            说人平时会说的话。用具体动作，少用公文里的名词。把可以省的麻烦、容易白跑的地方和原因说清，保留每一步的条件。
-            对方着急就先给办法，弄混了就温和地帮他分清。不要脑补处境。
+            按他现在的打算给具体建议，哪些麻烦可以省，哪里容易白跑。说清每一步的条件，别把已经放弃的选项又摆回来。
             """;
 
     private static final String VOICE = """
@@ -105,7 +129,12 @@ final class AssistantDialogue {
             只选择直接支持本条结论的 block 整数编号，由系统提取引文。不要抄引文或编造编号。
             """;
 
+    // Older callers supply no question. Keep their signature for in-place server upgrades.
     static String instructions(boolean search, boolean hasSources, boolean requireSources) {
+        return instructions("", search, hasSources, requireSources);
+    }
+
+    static String instructions(String question, boolean search, boolean hasSources, boolean requireSources) {
         StringBuilder system = new StringBuilder(VOICE).append(search ? SEARCH_VOICE : READING_VOICE);
         if (hasSources) {
             system.append(SPEAKERS).append(EVIDENCE).append(search ? """
@@ -120,7 +149,7 @@ final class AssistantDialogue {
         }
         if (requireSources) system.append("这一问需要核对原文，不可用通用知识替代。\n");
         else system.append(EXPLAIN);
-        return system.append(hasSources ? CHECKS : "").append("""
+        return system.append(hasSources ? CHECKS : "").append(chatStyle(question)).append("""
                 仅当所问的全部事实都无法核实且无法通过澄清回应时，单独输出 {"insufficient":true}。
                 每个回答字段最多 350 字。回答中不写链接、编号或文章 ID。只输出 JSON，每行一个对象，不用代码围栏或总数组。
                 """).toString();

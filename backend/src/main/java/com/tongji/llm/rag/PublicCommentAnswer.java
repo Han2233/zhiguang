@@ -156,7 +156,9 @@ public class PublicCommentAnswer {
         // Multi-turn references and fact checks need the normal conversational model.
         ChatClient generator = trail.isEmpty() && !requireSources && focusedClient != null
                 ? focusedClient : client;
-        return generator.prompt().system(SYSTEM + AssistantDialogue.SPEAKERS + AssistantDialogue.CHECKS + format + "只输出一个 JSON 对象，必须以 { 开始，以 } 结束。").user(payload)
+        String instructions = SYSTEM + AssistantDialogue.SPEAKERS + AssistantDialogue.CHECKS
+                + AssistantDialogue.chatStyle(question) + format + "只输出一个 JSON 对象，必须以 { 开始，以 } 结束。";
+        return generator.prompt().system(instructions).user(payload)
                 .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(1536).build())
                 .stream().content()
                 .collect(StringBuilder::new, (out, chunk) -> {
