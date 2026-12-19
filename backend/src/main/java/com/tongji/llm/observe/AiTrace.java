@@ -23,7 +23,7 @@ public final class AiTrace {
                    long totalMs, Long firstTextMs, Long firstVerifiedMs, Map<String, Long> stagesMs,
                    List<Call> calls, String operation, long attempt) {}
     record Call(int seq, String phase, String route, long ms, Long firstMs, String result,
-                Integer input, Integer cached, Integer output, BigDecimal costCny, String tariff) {}
+                Integer input, Integer cached, Integer output, BigDecimal costCny, String tariff, String finish) {}
 
     private final Consumer<Request> sink;
     private final AiPricing pricing;
@@ -127,6 +127,13 @@ public final class AiTrace {
 
     static String cause(Throwable error) {
         for (int i = 0; i < 8 && error != null; i++, error = error.getCause()) {
+            if (error instanceof IllegalStateException) {
+                // Match only fixed application failures. Never export exception messages.
+                switch (Objects.toString(error.getMessage(), "")) {
+                    case "No verifiable citation", "Invalid public comment answer" -> { return "invalid_answer"; }
+                    case "Oversized claim" -> { return "oversized_claim"; }
+                }
+            }
             if (error instanceof WebClientResponseException http) return status(http.getStatusCode().value());
             if (error instanceof TimeoutException || error instanceof java.net.SocketTimeoutException
                     || error instanceof java.net.http.HttpTimeoutException) return "timeout";
@@ -183,6 +190,15 @@ public final class AiTrace {
             var ms = new LinkedHashMap<String, Long>();
             stages.forEach((k, v) -> ms.put(k, millis(v)));
             var rows = calls.stream().map(c -> c.snapshot(now)).toList();
+            if (!rows.isEmpty() && ("invalid_answer".equals(reason) || "processing".equals(reason))) {
+                var last = rows.getLast();
+                if ("length".equals(last.finish())) reason = "output_limit";
+                else if ("filtered".equals(last.finish())) reason = "filtered";
+                else if ("processing".equals(reason) && !"success".equals(last.result())
+                        && !"cancelled".equals(last.result()) && !"interrupted".equals(last.result())) {
+                    reason = last.result();
+                }
+            }
             long total = millis(now - start) + (operation == null ? 0L : ms.getOrDefault("queue", 0L));
             sink.accept(new Request(1, id, at.toString(), entry, outcome, reason, total,
                     text, verified, ms, rows, operation, attempt));

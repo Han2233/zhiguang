@@ -13,7 +13,7 @@ import sys
 MARKER = 'AI_OBS '
 OUTCOMES = ('success', 'error', 'cancelled', 'busy', 'fallback', 'refused', 'unknown')
 STAGES = ('queue', 'retrieval', 'read', 'evidence', 'verify', 'publish', 'record_failure')
-CALL_FIELDS = ('seq', 'phase', 'route', 'ms', 'firstMs', 'result', 'input', 'cached', 'output', 'costCny', 'tariff')
+CALL_FIELDS = ('seq', 'phase', 'route', 'ms', 'firstMs', 'result', 'input', 'cached', 'output', 'costCny', 'tariff', 'finish')
 LATENCY_FIELDS = ('totalMs', 'firstTextMs', 'firstVerifiedMs')
 
 
@@ -80,7 +80,7 @@ def parse(line):
         seen_seq.add(seq)
         cells = {'requestId': request_id, 'entry': row['entry'], 'seq': seq}
         for key in CALL_FIELDS[1:]:
-            cells[key] = code(call.get(key)) if key in ('phase', 'route', 'result', 'tariff') else number(call.get(key))
+            cells[key] = code(call.get(key)) if key in ('phase', 'route', 'result', 'tariff', 'finish') else number(call.get(key))
         calls.append(cells)
 
     row['calls'] = len(calls)

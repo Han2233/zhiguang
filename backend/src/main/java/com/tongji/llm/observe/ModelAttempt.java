@@ -13,6 +13,7 @@ final class ModelAttempt {
     private Long first;
     private Long duration;
     private String result;
+    private String finish;
     private Integer input, cached, output;
 
     ModelAttempt(int seq, String phase, String route, String model, AiPricing pricing) {
@@ -32,8 +33,20 @@ final class ModelAttempt {
     }
 
     private void sample(ChatResponse response) {
-        if (first == null && response.getResult() != null && response.getResult().getOutput() != null) {
-            var text = response.getResult().getOutput().getText();
+        var generation = response.getResult();
+        if (generation != null && generation.getMetadata() != null) {
+            String reason = generation.getMetadata().getFinishReason();
+            if (reason != null && !reason.isBlank()) {
+                finish = switch (reason.toLowerCase(java.util.Locale.ROOT)) {
+                    case "stop" -> "stop";
+                    case "length" -> "length";
+                    case "content_filter" -> "filtered";
+                    default -> "other";
+                };
+            }
+        }
+        if (first == null && generation != null && generation.getOutput() != null) {
+            var text = generation.getOutput().getText();
             if (text != null && !text.isBlank()) first = AiTrace.millis(System.nanoTime() - start);
         }
         // Streaming usage is cumulative. Do not add chunks or use Spring AI's empty zero default.
@@ -55,6 +68,6 @@ final class ModelAttempt {
     synchronized AiTrace.Call snapshot(long now) {
         return new AiTrace.Call(seq, phase, route, duration == null ? AiTrace.millis(now - start) : duration,
                 first, result == null ? "interrupted" : result, input, cached, output,
-                rate == null ? null : rate.estimate(input, cached, output), rate == null ? "unknown" : rate.name());
+                rate == null ? null : rate.estimate(input, cached, output), rate == null ? "unknown" : rate.name(), finish);
     }
 }

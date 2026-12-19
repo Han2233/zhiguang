@@ -152,6 +152,7 @@ class AiTraceTest {
                 String json = """
                         {"id":"test","model":"deepseek-flash","created":1,"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":80,"total_tokens":130,"prompt_tokens_details":{"cached_tokens":18}}}
                         """.strip();
+                if (!stream) json = json.replace("stop", "length");
                 if (stream) json = "data: " + json.replace("\"message\"", "\"delta\"") + "\n\ndata: [DONE]\n\n";
                 exchange.getResponseHeaders().add("Content-Type", stream ? "text/event-stream" : "application/json");
                 exchange.sendResponseHeaders(200, 0);
@@ -173,11 +174,15 @@ class AiTraceTest {
             }
             trace.repair();
             assertEquals("ok", chat.prompt().user("test").options(options).call().content());
+            trace.outcome("error", "invalid_answer");
         } finally {
             trace.finish();
             http.stop(0);
         }
         var calls = rows.getFirst().calls();
+        assertEquals("output_limit", rows.getFirst().reason());
+        assertEquals("length", calls.getLast().finish());
+        assertEquals("stop", calls.getFirst().finish());
         assertEquals(4, sent.get());
         assertEquals(sent.get(), calls.size(), calls.toString());
         assertEquals(List.of("draft","review","repair","repair"), calls.stream().map(AiTrace.Call::phase).toList());
