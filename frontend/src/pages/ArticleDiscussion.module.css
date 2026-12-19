@@ -71,18 +71,19 @@
   scroll-margin-bottom: 100px;
 }
 .editor textarea::placeholder { color: var(--color-text-muted); }
-.send {
+.send, .publicSend {
   display: grid;
   place-items: center;
   flex: none;
-  width: 30px;
   height: 30px;
-  border-radius: 50%;
+  border-radius: 15px;
   background: var(--color-primary-strong);
   color: white;
 }
-.send:enabled:hover { background: #ac310f; }
-.send:disabled { background: #e6e6e4; color: #858584; }
+.send { width: 30px; }
+.publicSend { padding: 0 11px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.send:enabled:hover, .publicSend:enabled:hover { background: #ac310f; }
+.send:disabled, .publicSend:disabled { background: #e6e6e4; color: #858584; }
 .thread { padding: 11px 0; }
 .thread + .thread { border-top: 1px solid #f0efed; }
 .row {

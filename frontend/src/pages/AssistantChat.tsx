@@ -40,13 +40,15 @@ export function ChatComposer({
   return (
     <form className={styles.composer} onSubmit={event => {
       event.preventDefault();
-      if (!busy) onSubmit();
+      if (busy) return;
+      inputRef.current?.focus({ preventScroll: true });
+      onSubmit();
     }}>
       {children}
       <div className={styles.inputRow}>
         <textarea id={id} ref={inputRef} rows={1} maxLength={400} value={draft}
-          aria-label="给知光发消息" placeholder={placeholder}
-          enterKeyHint="send" readOnly={busy} onChange={event => setDraft(event.target.value)}
+          aria-label="给知光发消息" placeholder={onStop ? "可以先写下一个问题…" : placeholder}
+          enterKeyHint="send" readOnly={busy && !onStop} onChange={event => setDraft(event.target.value)}
           onKeyDown={event => {
             if (event.key !== "Enter" || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey ||
                 event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;

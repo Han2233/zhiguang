@@ -20,7 +20,7 @@ export default function DiscussionSummary({ postId, token, busy, reveal }: Props
   const [digest, setDigest] = useState<DiscussionDigest>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [locating, setLocating] = useState("");
+  const [location, setLocation] = useState<{ key: string; status: "loading" | "error" }>();
   const session = useRef<AbortController>();
 
   useEffect(() => {
@@ -29,7 +29,7 @@ export default function DiscussionSummary({ postId, token, busy, reveal }: Props
     const { signal } = controller;
     setDigest(undefined);
     setError("");
-    setLocating("");
+    setLocation(undefined);
     // React can replay effects on mount. Only start the request for the live panel.
     queueMicrotask(async () => {
       if (signal.aborted) return;
@@ -46,20 +46,28 @@ export default function DiscussionSummary({ postId, token, busy, reveal }: Props
     return () => controller.abort();
   }, [postId, token, attempt]);
 
-  async function locate(source: DiscussionSource) {
+  async function locate(source: DiscussionSource, key: string) {
     const signal = session.current?.signal;
-    if (!signal || signal.aborted || busy || locating) return;
-    setLocating(source.id);
+    if (!signal || signal.aborted || busy || location?.status === "loading") return;
+    setLocation({ key, status: "loading" });
     try {
       const path = await commentsFor(postId, token).locate(source.id, signal);
       if (signal.aborted) return;
       if (matchesSource(path, source)) reveal(path);
-      else setError("原评论有变化，请重新查看。");
+      else {
+        setDigest(undefined);
+        setError("原评论有变化，请重新查看。");
+      }
+      setLocation(undefined);
     } catch (reason) {
       if (signal.aborted) return;
-      setError(reason instanceof ApiError && reason.status === 404 ? "原评论已不可见。" : "暂时无法打开原评论。");
-    } finally {
-      if (!signal.aborted) setLocating("");
+      if (reason instanceof ApiError && [400, 401, 403, 404, 409, 410, 412].includes(reason.status)) {
+        setDigest(undefined);
+        setError("无法核对原评论，请重新载入总结。");
+        setLocation(undefined);
+      } else {
+        setLocation({ key, status: "error" });
+      }
     }
   }
 
@@ -76,11 +84,23 @@ export default function DiscussionSummary({ postId, token, busy, reveal }: Props
           {digest.points.map((point, index) => <div key={index} className={styles.point}>
             <p><strong>{digest.mode === "quotes" ? (point.kind === "author" ? "作者" : "读者") : labels[point.kind]}</strong>
               {point.text}</p>
-            {point.sources.map(source => <button key={source.id} type="button" className={styles.quote}
-              title={source.quote} aria-label={"查看原评论，" + source.quote}
-              disabled={busy || !!locating} onClick={() => void locate(source)}>
-              <span>{source.quote}</span><ChevronIcon width={13} height={13} aria-hidden />
-            </button>)}
+            {point.sources.map(source => {
+              const key = index + "-" + source.id;
+              const status = location?.key === key ? location.status : undefined;
+              const disabled = busy || location?.status === "loading";
+              return <div key={source.id}>
+                <button type="button" className={styles.quote} title={source.quote}
+                  aria-label={"查看原评论，" + source.quote} disabled={disabled}
+                  onClick={() => void locate(source, key)}>
+                  <span>{source.quote}</span><ChevronIcon width={13} height={13} aria-hidden />
+                </button>
+                {status === "loading" && <div className={styles.feedback} role="status">正在打开原评论…</div>}
+                {status === "error" && <div className={styles.feedback}>
+                  <span role="alert">暂时打不开原评论。</span>
+                  <button type="button" disabled={disabled} onClick={() => void locate(source, key)}>重试</button>
+                </div>}
+              </div>;
+            })}
           </div>)}
         </>}
     </section>

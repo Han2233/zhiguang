@@ -165,7 +165,7 @@ class ReadingAnswerTest {
     }
 
     @Test
-    void onlyTheSiteLongOverviewGetsExtraReasoningBudget() {
+    void siteOverviewBudgetDoesNotChangeCallerLimitsOrShortAnswers() {
         allow();
         String longText = "展览门票请保留。".repeat(1600);
         when(reader.read("url", SHA)).thenReturn(longText, longText, BODY);
@@ -176,6 +176,19 @@ class ReadingAnswerTest {
         var options = org.mockito.ArgumentCaptor.forClass(org.springframework.ai.deepseek.DeepSeekChatOptions.class);
         verify(request, times(3)).options(options.capture());
         assertEquals(List.of(4096, 512, 2048), options.getAllValues().stream().map(o -> o.getMaxTokens()).toList());
+    }
+
+    @Test
+    void longReaderQuestionsLeaveSpaceForReasoningInBothPasses() {
+        allow();
+        when(reader.read("url", SHA)).thenReturn("自助柜需要现场取号。\n\n" + "其他材料。".repeat(2200));
+        var request = generate(Flux.just("{\"text\":\"需要现场取号。\",\"ref\":1}"));
+        var events = service.answerForReader(17, "自助柜需要怎么取号？", null, true, List.of(), null)
+                .collectList().block(Duration.ofSeconds(5));
+        assertTrue(events.stream().anyMatch(e -> "claim".equals(e.type())));
+        var options = org.mockito.ArgumentCaptor.forClass(org.springframework.ai.deepseek.DeepSeekChatOptions.class);
+        verify(request, times(2)).options(options.capture());
+        assertEquals(List.of(3072, 3072), options.getAllValues().stream().map(o -> o.getMaxTokens()).toList());
     }
 
     @Test

@@ -340,7 +340,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
     controller.current = null;
     forgetSource();
     setCited(null);
-    setAnswer(previous => previous && { ...previous, phase: "stopped", claims: [], pendingText: undefined, message: "已停止本次回答。" });
+    setAnswer(previous => previous && { ...previous, phase: "stopped", claims: [], pendingText: undefined, message: "已停止回答。" });
   }
 
   function newChat() {
@@ -363,7 +363,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
     <aside id="article-companion" tabIndex={-1} aria-labelledby="companion-title"
       className={chat.chat + " " + chat.companion}>
       {!opening && <AskSelection article={article} source={source} onAsk={attach} />}
-      <ChatHeading id="companion-title" title="文章伴读">
+      <ChatHeading id="companion-title" title={focus?.kind === "comment" ? "私下问知光" : "文章伴读"}>
         <div className={styles.tools}>
           <button type="button" className={styles.quickAsk} disabled={loading || opening}
             title={focus ? "解释这段引用" : isLongArticle ? "根据文章关键段落概括要点" : "总结本文要点"}
@@ -387,7 +387,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
             claims: turn.claims.map(claim => ({ text: claim.text, citations: [claim] }))
           });
           const waiting = turn.phase === "loading" && !turn.insufficient && !turn.explanation;
-          const message = waiting ? "" : turn.message || (turn.claims.length || turn.explanation ? "" : "这次未返回可核对的结论。");
+          const message = waiting ? "" : turn.message || (turn.claims.length || turn.explanation ? "" : "这次没能核对清楚。");
           return (
             <ChatExchange key={turn.id} question={turn.question} {...citations}
               questionContext={turn.focus && !sameFocus(turn.focus, turns[position - 1]?.focus) &&
@@ -401,7 +401,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
               {(turn.phase === "error" || turn.phase === "stopped") &&
                 <button className={styles.retry} type="button"
                   onClick={() => turn.refresh ? reload(turn.question) : void ask(turn.question, turn.focus)}>
-                  {turn.refresh ? "重新载入正文" : "重新提问"}
+                  {turn.refresh ? "重新载入正文" : "再试一次"}
                 </button>}
             </ChatExchange>
           );
@@ -410,7 +410,9 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
       {opening && <p role="status" className={chat.restore}>正在核对原文…</p>}
       {openError && <p role="alert" className={chat.restore}>{openError}</p>}
       <ChatComposer id="article-question" inputRef={inputRef} draft={draft} setDraft={setDraft}
-        placeholder={focus?.kind === "comment" ? "问问这条评论…" : focus ? "问问这段话…" : "问问这篇文章…"}
+        sendLabel={focus?.kind === "comment" ? "私下发送" : "发送"}
+        placeholder={answer?.phase === "done" && sameFocus(focus, answer.focus) && answer.id > topicStartedAfter.current
+          ? "继续追问…" : focus?.kind === "comment" ? "问问这条评论…" : focus ? "问问这段话…" : "问问这篇文章…"}
         busy={loading || opening} onSubmit={() => void ask(draft)} onStop={loading ? stop : undefined}>
         {focus && <ReadingReference focus={focus} open={button => void visitFocus(focus, button)} remove={() => attach()} />}
       </ChatComposer>

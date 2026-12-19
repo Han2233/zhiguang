@@ -18,7 +18,7 @@ final class ReadingClaims {
 
     Flux<ReadingEvent> decode(Flux<String> tokens, boolean streamText, boolean allowExplanation) {
         return Flux.defer(() -> new ClaimLines<>(json, this::verify, ReadingEvent::message, allowExplanation)
-                .decode(tokens, streamText, "从目前读到的内容里，还没法确认这个细节。",
+                .decode(tokens, streamText, "我还没找到能确认这一点的原话。",
                         () -> Flux.error(new IllegalStateException("No verifiable citation"))));
     }
 

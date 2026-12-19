@@ -27,15 +27,16 @@ import java.util.regex.Pattern;
 public class PublicCommentAnswer {
     private static final Duration TIMEOUT = Duration.ofSeconds(40);
     private static final int MAX_JSON_LENGTH = 8_192;
-    private static final String INSUFFICIENT = "这件事从现有原文里还确认不了。";
-    private static final String COMPARE_INSUFFICIENT = "现有原文没有足够的依据比较这两篇文章。";
+    private static final String INSUFFICIENT = "单看这篇文章，我还确认不了这件事。";
+    private static final String COMPARE_INSUFFICIENT = "这两篇里，我还没找到能直接对比的细节。";
     private static final Pattern TITLE = Pattern.compile("《([^《》\\r\\n]{1,256})》");
     private static final Pattern COMPARISON = Pattern.compile("比较|对比|相比|相同|同一|一样|异同|区别|差异|不同|一致|分别|哪个");
 
     private static final String SYSTEM = """
             你给知光评论区生成 JSON 数据，程序只会显示其中的回答字段。直接输出散文会导致整个回复无法显示。
             回答用简短自然的中文，先用一句话答到点上，必要时再补一个例子。
-            通常两三句话，答清就停。像朋友聊天，别用客服开场，也别为了凑字数加建议。
+            像在评论里帮人搭把手，语气放轻松，顺着上条留言接话。问缘由就把这样做能解决什么讲透，问怎么办就说清先后和例外。
+            对事不对人，纠正传闻时只说能确认到哪一步。别装熟、打趣、替人下判断或例行夸奖。
             trail 是这条回复实际接续的上文，最后一条是最近的真人留言。历史 AI 回复正文不提供，若追问依赖看不见的内容请简短澄清。passages 是公开文章原文。
             不要自称作者或声称联网、实测过。不给留言补上它没有的背景或身份。没有上文时不要凭空猜测提问对象。
             """ + ReplyContext.RULES + """
@@ -94,7 +95,7 @@ public class PublicCommentAnswer {
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(scope -> {
                     if (scope.missingTitle()) {
-                        return Mono.just(new Result("暂时无法找到可明确对应的公开文章，因此无法完成这次比较。",
+                        return Mono.just(new Result("光看标题，我还没法确定该拿哪篇来比。",
                                 List.of(), scope.rows()));
                     }
                     return library.read(scope.rows()).flatMap(articles ->
@@ -155,7 +156,7 @@ public class PublicCommentAnswer {
         // Multi-turn references and fact checks need the normal conversational model.
         ChatClient generator = trail.isEmpty() && !requireSources && focusedClient != null
                 ? focusedClient : client;
-        return generator.prompt().system(SYSTEM + AssistantDialogue.CHECKS + format + "只输出一个 JSON 对象，必须以 { 开始，以 } 结束。").user(payload)
+        return generator.prompt().system(SYSTEM + AssistantDialogue.SPEAKERS + AssistantDialogue.CHECKS + format + "只输出一个 JSON 对象，必须以 { 开始，以 } 结束。").user(payload)
                 .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(1536).build())
                 .stream().content()
                 .collect(StringBuilder::new, (out, chunk) -> {

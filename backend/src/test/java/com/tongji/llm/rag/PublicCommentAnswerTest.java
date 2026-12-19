@@ -90,7 +90,7 @@ class PublicCommentAnswerTest {
                 article(B + 1, b.row().title(), "有另一篇同样题名的文章。").row()));
         for (String title : List.of("排队记录", "根本不存在的记录")) {
             var result = service.answer(A, "能对比《" + title + "》吗？", null, null);
-            assertTrue(result.body().contains("无法完成这次比较"));
+            assertEquals("光看标题，我还没法确定该拿哪篇来比。", result.body());
             assertTrue(result.citations().isEmpty());
             assertEquals(List.of(a.row()), result.articles());
         }
@@ -107,6 +107,16 @@ class PublicCommentAnswerTest {
         }
         var reply = service.verifyAnswer("{\"insufficient\":true}", evidence, List.of(a.row()));
         assertTrue(reply.body().contains("确认不了"));
+        assertTrue(reply.citations().isEmpty());
+    }
+
+    @Test
+    void comparisonWithoutEvidenceKeepsBothArticlesButDoesNotInventCitations() {
+        var rows = List.of(a.row(), b.row());
+        var evidence = CommunityEvidence.select(List.of(a, b), "比较");
+        var reply = service.verifyAnswer("{\"insufficient\":true}", evidence, rows);
+        assertEquals("这两篇里，我还没找到能直接对比的细节。", reply.body());
+        assertEquals(rows, reply.articles());
         assertTrue(reply.citations().isEmpty());
     }
 

@@ -176,7 +176,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   function stop() {
     request.current?.abort();
     request.current = null;
-    if (active && !active.overview) setDraft(active.question);
+    if (active && !active.overview) setDraft(current => current || active.question);
     setActive(null);
     setStatus("");
   }
@@ -305,7 +305,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
       if (failure.invalidatesContext) invalidate(failure.message);
       else setNotice(failure.message);
       setNeedsLogin(failure.needsLogin);
-      if (!isOverview) setDraft(question);
+      if (!isOverview) setDraft(current => current || question);
       setStatus("");
     } finally {
       if (request.current === controller) {

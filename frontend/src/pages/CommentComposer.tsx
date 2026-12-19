@@ -65,9 +65,9 @@ export default function CommentComposer({ parent, busy, enabled, publish, cancel
         <div className={styles.field}>
           {asking && <button type="button" className={styles.chip} aria-label="取消 @知光" disabled={sending}
             onClick={() => { setAsking(false); setError(""); input.current?.focus(); }}>
-            <LightMark /> @知光 · {enabled ? "公开提问" : "本篇已关闭"} <span aria-hidden>×</span>
+            <LightMark /> @知光{!enabled && " · 本篇已关闭"} <span aria-hidden>×</span>
           </button>}
-          <textarea ref={input} rows={1} aria-label={label} placeholder={asking ? "问知光…" : label + "…"} autoFocus={!!parent}
+          <textarea ref={input} rows={1} aria-label={asking ? "公开问知光" : label} placeholder={asking ? "公开问知光…" : label + "…"} autoFocus={!!parent}
             readOnly={sending} value={value} aria-invalid={length > 500}
             onBlur={() => setCandidate(undefined)}
             onSelect={event => {
@@ -111,7 +111,7 @@ export default function CommentComposer({ parent, busy, enabled, publish, cancel
             onClick={selectAssistant}><LightMark />知光 <span>公开回复</span></button>}
         </div>
         {enabled && !asking && <button className={styles.mention} type="button" disabled={sending}
-          aria-label="@知光" title="@知光" onMouseDown={event => event.preventDefault()} onClick={selectAssistant}>
+          aria-label="@知光" title="公开问知光" onMouseDown={event => event.preventDefault()} onClick={selectAssistant}>
           <LightMark /><span>@知光</span>
         </button>}
         {cancel && <button type="button" className={styles.icon} disabled={sending}
@@ -120,12 +120,13 @@ export default function CommentComposer({ parent, busy, enabled, publish, cancel
             <path d="m4 4 8 8m0-8-8 8" />
           </svg>
         </button>}
-        <button type="submit" className={styles.send} aria-label={parent ? "发送回复" : "发布评论"}
+        <button type="submit" className={asking ? styles.publicSend : styles.send}
+          aria-label={asking ? "公开发送" : parent ? "发送回复" : "发布评论"}
           aria-busy={sending} disabled={blocked}>
-          <svg width="17" height="17" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.9"
+          {asking ? "公开发送" : <svg width="17" height="17" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.9"
             fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
             <path d="M10 16V4m-6 6 6-6 6 6" />
-          </svg>
+          </svg>}
         </button>
       </div>
       {length >= 450 && <span className={length > 500 ? styles.error : styles.counter}>{length} / 500</span>}

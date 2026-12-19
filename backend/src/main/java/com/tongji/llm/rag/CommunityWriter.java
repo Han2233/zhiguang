@@ -200,8 +200,8 @@ class CommunityWriter {
     private Flux<CommunityAnswer> decode(Flux<String> tokens, CommunityEvidence evidence, boolean streamText,
                                          boolean allowExplanation, boolean overview) {
         String unavailable = evidence.blocks().isEmpty()
-                ? "这次没找到能核实这件事的知文。你可以换个关键词，或者告诉我想了解哪个概念。"
-                : "我查过这些知文，还没找到能确认这一点的原话。你可以换个角度再问问。";
+                ? "我没搜到相关知文。试试换个关键词，或直接选篇文章问我。"
+                : "这几篇里，我没找到能确认这一点的原话。";
         return Flux.defer(() -> new ClaimLines<CommunityAnswer>(json, row -> verify(row, evidence, overview), Notice::new, allowExplanation)
                 .decode(tokens, streamText, unavailable,
                         () -> Flux.just(new Notice("insufficient", "这次回答没能核对清楚，再试一次吧。"))));
