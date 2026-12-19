@@ -6,6 +6,7 @@ import com.tongji.llm.rag.CommunityLibrary.Article;
 
 import java.util.*;
 import java.util.regex.Pattern;
+import java.util.function.Consumer;
 
 /** Scan each source once, then distribute the remaining budget across the frozen result set. */
 final class CommunityOverview {
@@ -30,6 +31,21 @@ final class CommunityOverview {
         var query = new OverviewQuery(question);
         double title = query.titleWeight(article.row().title());
         var candidates = new PriorityQueue<>(CANDIDATES, BEST.reversed());
+        // Width 0 identifies the heading-aware overview scan. Other widths are search windows.
+        original.forEachWindow(0, accept -> scan(body, accept), window -> {
+            double score = query.score(window.passage().text(), window.section(), window.offset() == 0) + title;
+            var block = new Block(article, window.passage(), score, window.section());
+            if (candidates.size() < CANDIDATES || BEST.compare(block, candidates.element()) < 0) {
+                candidates.add(block);
+                if (candidates.size() > CANDIDATES) candidates.remove();
+            }
+        });
+        var kept = candidates.stream().sorted(BEST).toList();
+        if (kept.isEmpty()) throw new CommunityLibrary.SourceChanged();
+        return new Digest(kept.getFirst().preview(), kept, count);
+    }
+
+    private static void scan(String body, Consumer<PublicEvidenceCache.Window> accept) {
         var headings = HEADING.matcher(body);
         boolean nextHeading = headings.find();
         String section = "";
@@ -54,21 +70,13 @@ final class CommunityOverview {
             }
             String text = body.substring(offset, end);
             if (!text.isBlank()) {
-                double score = query.score(text, section, offset == 0) + title;
-                var block = new Block(article, new ReadingPassage(line, text), score, section);
-                if (candidates.size() < CANDIDATES || BEST.compare(block, candidates.element()) < 0) {
-                    candidates.add(block);
-                    if (candidates.size() > CANDIDATES) candidates.remove();
-                }
+                accept.accept(new PublicEvidenceCache.Window(offset, new ReadingPassage(line, text), section));
             }
             int next = overlap ? end - 56 : end;
             if (next < end && Character.isLowSurrogate(body.charAt(next))) next--;
             for (int i = offset; i < next; i++) if (body.charAt(i) == '\n') line++;
             offset = next;
         }
-        var kept = candidates.stream().sorted(BEST).toList();
-        if (kept.isEmpty()) throw new CommunityLibrary.SourceChanged();
-        return new Digest(kept.getFirst().preview(), kept, count);
     }
 
     private record Extra(Block block, double priority) {}

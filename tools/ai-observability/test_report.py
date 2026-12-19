@@ -30,6 +30,21 @@ def logged(**updates):
 
 
 class ReportTest(unittest.TestCase):
+    def test_reports_allowlisted_cache_counts_and_wait(self):
+        _, requests, _, summary = self.run_export([
+            logged(cache={'summary_hit': 2, 'summary_join': True, 'bypass': -1, 'secret': 8},
+                   stagesMs={'cache_wait': 42}),
+            logged(requestId='b' * 32, cache={'summary_hit': 1, 'evidence_join': 2}),
+        ])
+        self.assertEqual('42', requests[0]['cache_waitMs'])
+        self.assertEqual('2', requests[0]['cache_summary_hit'])
+        self.assertEqual('0', requests[0]['cache_summary_join'])
+        self.assertEqual('0', requests[0]['cache_bypass'])
+        self.assertNotIn('cache_secret', requests[0])
+        self.assertEqual('3', summary[0]['cache_summary_hit'])
+        self.assertEqual('2', summary[0]['cache_evidence_join'])
+        self.assertEqual('42', summary[0]['cache_waitMsP95'])
+
     def run_export(self, logs):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory)

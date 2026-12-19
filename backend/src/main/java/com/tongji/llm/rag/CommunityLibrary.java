@@ -9,6 +9,7 @@ import com.tongji.knowpost.model.CommunitySource;
 import com.tongji.llm.rag.CommunityRanker.Entry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Value;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -17,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import java.util.function.Function;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /** The search index proposes IDs. Only current, verified public objects may supply evidence. */
@@ -33,7 +35,31 @@ class CommunityLibrary {
             .maximumWeight(5_000_000)
             .weigher((String key, String value) -> key.length() + value.length()).build();
 
-    record Article(CommunitySource row, String pageSha, String body) {}
+    private final PublicEvidenceCache evidence = new PublicEvidenceCache();
+
+    @Value("${zhiguang.ai.cache.enabled:true}")
+    private boolean cacheEnabled = true;
+
+    record Article(CommunitySource row, String pageSha, String body, PublicEvidenceCache evidence, AiTrace trace) {
+        Article(CommunitySource row, String pageSha, String body) {
+            this(row, pageSha, body, null, null);
+        }
+
+        void forEachWindow(int width, Consumer<Consumer<PublicEvidenceCache.Window>> scan,
+                           Consumer<PublicEvidenceCache.Window> visitor) {
+            if (evidence == null) scan.accept(visitor);
+            else evidence.forEach(this, width, trace, scan, visitor);
+        }
+
+        @Override public boolean equals(Object other) {
+            return other instanceof Article article && Objects.equals(row, article.row)
+                    && Objects.equals(pageSha, article.pageSha) && Objects.equals(body, article.body);
+        }
+
+        @Override public int hashCode() {
+            return 31 * (31 * Objects.hashCode(row) + Objects.hashCode(pageSha)) + Objects.hashCode(body);
+        }
+    }
     record Selection(List<CommunitySource> rows, boolean partial) {}
     static final class SourceChanged extends RuntimeException {}
 
@@ -102,7 +128,7 @@ class CommunityLibrary {
 
     /** Re-read the selected objects and verify their bytes even on a warm ranking cache. */
     Mono<List<Article>> read(List<CommunitySource> selection) {
-        return AiTrace.timed("read", Flux.fromIterable(selection)
+        return AiTrace.timed("read", Mono.deferContextual(context -> Flux.fromIterable(selection)
                 .flatMapSequential(row -> Mono.fromCallable(() -> {
                     String raw;
                     try {
@@ -112,8 +138,8 @@ class CommunityLibrary {
                     }
                     if (raw.isBlank()) throw new SourceChanged();
                     return new Article(row, ArticleBodyReader.sha256(raw.getBytes(StandardCharsets.UTF_8)),
-                            ReadingPassage.normalize(raw));
+                            ReadingPassage.normalize(raw), cacheEnabled ? evidence : null, AiTrace.from(context));
                 }).subscribeOn(Schedulers.boundedElastic()), 4, 1)
-                .collectList());
+                .collectList()));
     }
 }

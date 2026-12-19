@@ -172,8 +172,10 @@ class AiTraceTest {
                 if (review) stream = stream.contextWrite(AiTrace::review);
                 assertEquals("ok", stream.contextWrite(trace::attach).blockLast(Duration.ofSeconds(5)));
             }
+            assertTrue(trace.reusable());
             trace.repair();
             assertEquals("ok", chat.prompt().user("test").options(options).call().content());
+            assertFalse(trace.reusable());
             trace.outcome("error", "invalid_answer");
         } finally {
             trace.finish();

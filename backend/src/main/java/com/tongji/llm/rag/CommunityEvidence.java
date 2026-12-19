@@ -72,7 +72,11 @@ record CommunityEvidence(List<Source> previews, List<Block> blocks) {
         // A general summary receives evidence from across the chapter, including at low lexical scores.
         int bands = summary ? Math.max(1, budget / window / 2) : 0;
         var overview = new PositionedBlock[bands];
-        ReadingPassage.windows(body, window, (offset, passage) -> {
+        article.forEachWindow(window, accept ->
+                ReadingPassage.windows(body, window, (offset, passage) ->
+                        accept.accept(new PublicEvidenceCache.Window(offset, passage, ""))), span -> {
+            int offset = span.offset();
+            var passage = span.passage();
             var positioned = new PositionedBlock(offset, new Block(article, passage,
                     scorer.applyAsDouble(passage.text())));
             candidates.add(positioned);

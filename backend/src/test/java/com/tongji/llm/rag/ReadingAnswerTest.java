@@ -527,4 +527,52 @@ class ReadingAnswerTest {
         assertFalse(ReadingFocus.Selection.asksForExplanation("原文提到什么好处？"));
         assertFalse(ReadingFocus.Selection.asksForExplanation("按什么顺序操作，什么时候才能归还？"));
     }
+
+    private static final String SUMMARY = "这篇文章的要点是什么？";
+
+    private List<ReadingEvent> digest(long owner, String sha) {
+        return service.answerForReader(17, SUMMARY, sha, true, List.of(), null)
+                .contextWrite(c -> c.put(RagQueryService.READER_OWNER, owner))
+                .collectList().block(Duration.ofSeconds(5));
+    }
+
+    @Test
+    void publicDigestRechecksBodyAndVisibilityForEveryReader() {
+        allow();
+        generate(Flux.just(FIRST));
+        var first = digest(1, SHA);
+        var hit = digest(2, SHA);
+        assertTrue(first.stream().anyMatch(e -> e.type().equals("claim")));
+        assertEquals(List.of("progress", "claim", "done"), hit.stream().map(ReadingEvent::type).toList());
+        verify(reader, times(2)).read("url", SHA);
+        assertEquals("error", digest(3, "0".repeat(64)).getLast().type());
+        when(posts.findSourceById(17L, true)).thenReturn(article, source("published", "private", 2));
+        assertEquals(List.of("progress", "error"), digest(4, SHA).stream().map(ReadingEvent::type).toList());
+        verify(chat, times(1)).prompt();
+        when(posts.findSourceById(17L, true)).thenReturn(source("published", "public", 3));
+        assertEquals("done", digest(5, SHA).getLast().type());
+        verify(chat, times(2)).prompt();
+    }
+
+    @Test
+    void genericRequestsHistoryAndPrivateFocusNeverConsumeOrPopulateAPublicDigest() {
+        allow();
+        generate(Flux.just(FIRST));
+        when(comments.read(17, 8)).thenReturn(new PrivateCommentSource.Text("只在这里解释", false));
+        for (int i = 0; i < 2; i++) {
+            service.answerForReader(17, SUMMARY, SHA, false, List.of("个人信息"), null, List.of("历史回答")).blockLast();
+            service.answerForReader(17, SUMMARY, SHA, false, List.of(), new ReadingFocus.Comment(8)).blockLast();
+            service.answerForReader(17, SUMMARY, SHA, false, List.of(),
+                    new ReadingFocus.Selection("甲窗口等了 14 分钟。", 3, 3)).blockLast();
+            service.answerForReader(17, "请概括一下", SHA, false, List.of(), null).blockLast();
+            service.answer(17, SUMMARY, SHA, 8, 2048).blockLast();
+            digest(10, null);
+            assertEquals("done", digest(11, SHA).getLast().type());
+        }
+        verify(chat, times(13)).prompt();
+        ReflectionTestUtils.setField(service, "cacheEnabled", false);
+        digest(12, SHA);
+        digest(13, SHA);
+        verify(chat, times(15)).prompt();
+    }
 }

@@ -164,3 +164,22 @@
 @media (prefers-reduced-motion: reduce) {
   .dispatchTrack span, .dispatchSummary svg { transition: none; }
 }
+
+.cacheActivity {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  row-gap: 5px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+.cacheActivity b {
+  color: var(--color-text-strong);
+  font-weight: 600;
+}
+.dispatch .cacheActivity {
+  margin: 0 clamp(10px, 2vw, 18px);
+  padding: 8px 0 10px;
+  border-top: 1px solid var(--color-border);
+}
+.monitor > .cacheActivity { margin-bottom: 12px; }

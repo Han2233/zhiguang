@@ -7,6 +7,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.util.context.Context;
 import reactor.util.context.ContextView;
 
@@ -72,9 +73,21 @@ public class AiDispatch {
             var session = new Session(this, lane, AiTrace.from(ctx));
             return Flux.using(() -> operations.enter(lane, owner), ticket -> {
                 var start = Flux.defer(() -> ticket.ready(session.trace).thenMany(Flux.defer(work)))
-                        .contextWrite(context -> context.put(Session.class, session));
+                        .contextWrite(context -> context.put(Session.class, session).put(DispatchGate.Ticket.class, ticket));
                 return ticket.queued && waiting != null ? start.startWith(waiting) : start;
             }, DispatchGate.Ticket::close);
+        });
+    }
+
+    /** Keep the account reservation and its original rate charge. Resume under the same pool limits. */
+    public static <T> Mono<T> waitForSummary(Mono<T> result) {
+        return Mono.deferContextual(ctx -> {
+            DispatchGate.Ticket ticket = ctx.getOrDefault(DispatchGate.Ticket.class, null);
+            if (ticket == null || !ticket.park()) return result;
+            // An empty result means re-election, which also requires a live reader ticket.
+            return result.materialize()
+                    .flatMap(signal -> ticket.resume(AiTrace.from(ctx)).thenReturn(signal))
+                    .dematerialize();
         });
     }
 

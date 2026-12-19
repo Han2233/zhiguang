@@ -15,9 +15,15 @@ LABELS = {
     'connection': '连接失败', 'timeout': '超时', 'rate_limit': '限流',
     'processing': '处理失败', 'downstream': '接收端取消',
 }
-STEPS = {'queueMs':'排队', 'retrievalMs':'检索', 'readMs':'读原文', 'evidenceMs':'选证据',
+STEPS = {'queueMs':'排队', 'cache_waitMs':'等待缓存结果', 'retrievalMs':'检索', 'readMs':'读原文', 'evidenceMs':'选证据',
          'modelMs':'模型', 'verifyMs':'核验', 'publishMs':'发布', 'record_failureMs':'失败登记',
          'firstTextMs':'首段正文', 'firstVerifiedMs':'首条正式答案'}
+CACHE_LABELS = {
+    'cache_summary_hit':'总结命中', 'cache_summary_miss':'总结未命中', 'cache_summary_join':'等待同一份总结',
+    'cache_evidence_hit':'证据命中', 'cache_evidence_miss':'证据未命中', 'cache_evidence_join':'等待同一份证据',
+    'cache_bypass':'跳过缓存',
+}
+
 
 
 def label(key):
@@ -37,6 +43,8 @@ def detail(row, calls):
         timezone(timedelta(hours=8))).strftime('%m-%d %H:%M:%S') if row['at'] else '—'
     steps = ''.join(f'<span>{title} <b>{row[key]} ms</b></span>' for key, title in STEPS.items()
                     if row[key] is not None)
+    steps += ''.join(f'<span>{title} <b>{row[key]} 次</b></span>'
+                     for key, title in CACHE_LABELS.items() if row.get(key))
     attempts = ''.join(
         f'<tr><td>{c["seq"]} · {label(c["phase"])}</td><td>{label(c["route"])}</td>'
         f'<td>{seconds(c["ms"])}</td><td>{c["input"] if c["input"] is not None else "—"}</td>'

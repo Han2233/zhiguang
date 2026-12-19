@@ -22,7 +22,14 @@ public final class AiTrace {
 
     record Request(int v, String requestId, String at, String entry, String outcome, String reason,
                    long totalMs, Long firstTextMs, Long firstVerifiedMs, Map<String, Long> stagesMs,
-                   List<Call> calls, String operation, long attempt) {}
+                   List<Call> calls, String operation, long attempt, Map<String, Integer> cache) {
+        Request(int v, String requestId, String at, String entry, String outcome, String reason,
+                long totalMs, Long firstTextMs, Long firstVerifiedMs, Map<String, Long> stagesMs,
+                List<Call> calls, String operation, long attempt) {
+            this(v, requestId, at, entry, outcome, reason, totalMs, firstTextMs, firstVerifiedMs, stagesMs,
+                    calls, operation, attempt, Map.of());
+        }
+    }
     record Call(int seq, String phase, String route, long ms, Long firstMs, String result,
                 Integer input, Integer cached, Integer output, BigDecimal costCny, String tariff, String finish) {}
 
@@ -32,6 +39,7 @@ public final class AiTrace {
     private final Instant at = Instant.now();
     private final String id = UUID.randomUUID().toString().replace("-", "");
     private final Map<String, Long> stages = new LinkedHashMap<>();
+    private Map<String, Integer> cacheEvents;
     private final List<ModelAttempt> calls = new ArrayList<>();
     private volatile String entry;
     private String outcome = "success";
@@ -88,6 +96,27 @@ public final class AiTrace {
         var call = new ModelAttempt(calls.size() + 1, phase, route, model, pricing);
         calls.add(call);
         return call;
+    }
+
+    /** A truncated or filtered generation may still contain a usable first claim for this reader. */
+    public synchronized boolean reusable() {
+        if (!"success".equals(outcome)) return false;
+        for (var attempt : calls) {
+            String finish = attempt.snapshot(System.nanoTime()).finish();
+            if ("length".equals(finish) || "filtered".equals(finish)) return false;
+        }
+        return true;
+    }
+
+    public synchronized void cache(String event) {
+        if (!enabled() || finished || event == null) return;
+        switch (event) {
+            case "summary_hit", "summary_miss", "summary_join", "evidence_hit", "evidence_miss", "evidence_join", "bypass" -> {
+                if (cacheEvents == null) cacheEvents = new LinkedHashMap<>();
+                cacheEvents.merge(event, 1, Integer::sum);
+            }
+            default -> { }
+        }
     }
 
     public synchronized void elapsed(String stage, long since) {
@@ -203,7 +232,8 @@ public final class AiTrace {
             }
             long total = millis(now - start) + (operation == null ? 0L : ms.getOrDefault("queue", 0L));
             sink.accept(new Request(1, id, at.toString(), entry, outcome, reason, total,
-                    text, verified, ms, rows, operation, attempt));
+                    text, verified, ms, rows, operation, attempt,
+                    cacheEvents == null ? Map.of() : Map.copyOf(cacheEvents)));
         } catch (RuntimeException ignored) {
             // A failed exporter must never turn a successful answer into a retry.
         }

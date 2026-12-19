@@ -173,6 +173,8 @@ class CommunityLibraryTest {
         assertNotNull(material);
         assertEquals(ArticleBodyReader.sha256(firstBody.getBytes(StandardCharsets.UTF_8)), material.getFirst().pageSha());
         assertEquals(firstBody.replace("\r\n", "\n"), material.getFirst().body());
+        var cold = CommunityOverview.extract(material.getFirst(), ask, 100);
+        assertEquals(cold, CommunityOverview.extract(material.getFirst(), ask, 100));
         assertThrows(CommunityLibrary.SourceChanged.class, () -> library.read(selection.rows()).block(DEADLINE));
         verify(reader, times(3)).read("url-12", "sha-12");
 

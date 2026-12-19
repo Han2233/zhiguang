@@ -104,6 +104,8 @@ public class AiObservations extends OncePerRequestFilter {
                 .record(row.totalMs(), TimeUnit.MILLISECONDS);
         if (!"none".equals(row.reason())) meters.counter("zhiguang.ai.reasons", "entry", entry,
                 "reason", row.reason()).increment();
+        row.cache().forEach((event, count) -> meters.counter("zhiguang.ai.cache",
+                "entry", entry, "event", event).increment(count));
         row.stagesMs().forEach((stage, ms) -> timer(entry, stage, ms));
         timer(entry, "first_text", row.firstTextMs());
         timer(entry, "first_verified", row.firstVerifiedMs());

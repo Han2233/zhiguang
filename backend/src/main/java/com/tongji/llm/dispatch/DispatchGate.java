@@ -17,6 +17,8 @@ import java.util.function.LongSupplier;
 /** Short critical sections only. No user callbacks, waiting or sink emissions under the lock. */
 final class DispatchGate {
     private final ArrayList<Ticket> waiting = new ArrayList<>();
+    // Shared-result subscribers keep their account and one bounded queue place, never a model seat.
+    private final Set<Ticket> sharing = new HashSet<>();
     private final Set<Ticket> running = new HashSet<>();
     private final Set<Long> owners = new HashSet<>();
     private final Cache<Long, Bucket> accounts = Caffeine.newBuilder()
@@ -66,6 +68,24 @@ final class DispatchGate {
         final Sinks.Empty<Void> signal = Sinks.empty();
         boolean queued;
         boolean expired;
+        private Sinks.Empty<Void> resumed;
+        private long resumeTime;
+
+        private long submitted() { return resumed == null ? since : resumeTime; }
+        private Sinks.Empty<Void> startSignal() { return resumed == null ? signal : resumed; }
+
+        boolean park() { return parkReader(this); }
+        Mono<Void> resume(AiTrace trace) {
+            synchronized (DispatchGate.this) {
+                if (!sharing.remove(this)) return Mono.error(new java.util.concurrent.CancellationException());
+                resumeTime = clock.getAsLong();
+                resumed = Sinks.empty();
+                queued = !eligible(lane);
+                if (queued) waiting.add(this);
+                else running.add(this);
+            }
+            return ready(trace);
+        }
 
         Ticket(Lane lane, Long owner, long since) {
             this.lane = lane;
@@ -74,6 +94,7 @@ final class DispatchGate {
         }
 
         Mono<Void> ready(AiTrace trace) {
+            long since = submitted();
             String stage = model ? "model_queue" : lane == Lane.PUBLIC ? "dispatch_queue" : "queue";
             if (!queued) {
                 trace.elapsed(stage, since);
@@ -81,7 +102,7 @@ final class DispatchGate {
             }
             long remaining = patience - (clock.getAsLong() - since);
             Mono<Void> pending = remaining <= 0 ? Mono.error(expire(this))
-                    : signal.asMono().timeout(Duration.ofNanos(remaining), Mono.defer(() -> Mono.error(expire(this))));
+                    : startSignal().asMono().timeout(Duration.ofNanos(remaining), Mono.defer(() -> Mono.error(expire(this))));
             var once = new java.util.concurrent.atomic.AtomicBoolean();
             Runnable stop = () -> {
                 if (once.compareAndSet(false, true)) trace.elapsed(stage, since);
@@ -116,7 +137,7 @@ final class DispatchGate {
         boolean immediate = eligible(lane);
         if (!immediate) {
             if (anonymous) throw reject("guest_busy");
-            if (waiting.size() >= queueLimit) throw reject("queue_full");
+            if (waiting.size() + sharing.size() >= queueLimit) throw reject("queue_full");
             if (!model && lane.priority > 0 && queueLimit > 2 &&
                     waiting.stream().filter(t -> t.lane.priority > 0).count() >= queueLimit - 2)
                 throw reject("queue_full");
@@ -152,31 +173,47 @@ final class DispatchGate {
         return model || group < lane.pool.limit;
     }
 
+    private boolean parkReader(Ticket ticket) {
+        var admitted = new ArrayList<Ticket>();
+        synchronized (this) {
+            if (model || ticket.owner == null || ticket.lane != Lane.READER
+                    || waiting.size() + sharing.size() >= queueLimit || !running.remove(ticket)) return false;
+            sharing.add(ticket);
+            promote(admitted);
+        }
+        for (Ticket next : admitted) next.startSignal().tryEmitEmpty();
+        return true;
+    }
+
     private void release(Ticket ticket) {
         var admitted = new ArrayList<Ticket>();
         synchronized (this) {
             boolean occupied = running.remove(ticket);
-            if (!occupied && !waiting.remove(ticket)) return;
+            if (!occupied && !waiting.remove(ticket) && !sharing.remove(ticket)) return;
             if (!model && ticket.owner != null) owners.remove(ticket.owner);
             if (!occupied) return;
-            long now = clock.getAsLong();
-            // Replacing a background job with an interactive job may also free a reserved seat.
-            while (!waiting.isEmpty() && running.size() < capacity) {
-                Ticket next = nextEligible(now);
-                if (next == null) break;
-                waiting.remove(next);
-                running.add(next);
-                admitted.add(next);
-            }
+            promote(admitted);
         }
-        for (Ticket next : admitted) next.signal.tryEmitEmpty();
+        for (Ticket next : admitted) next.startSignal().tryEmitEmpty();
+    }
+
+    private void promote(ArrayList<Ticket> admitted) {
+        long now = clock.getAsLong();
+        // Replacing a background job with an interactive job may also free a reserved seat.
+        while (!waiting.isEmpty() && running.size() < capacity) {
+            Ticket next = nextEligible(now);
+            if (next == null) break;
+            waiting.remove(next);
+            running.add(next);
+            admitted.add(next);
+        }
     }
 
     private Ticket nextEligible(long now) {
         Ticket next = null;
         long best = Long.MIN_VALUE;
         for (Ticket candidate : waiting) {
-            long waited = now - candidate.since;
+            long waited = now - candidate.submitted();
             if (candidate.expired || waited >= patience || !eligible(candidate.lane)) continue;
             // An earlier arrival overtakes a newer, higher-priority job after a bounded head start.
             long rank = waited - candidate.lane.priority * aging;
@@ -191,6 +228,6 @@ final class DispatchGate {
     record Stats(int running, int capacity, int waiting, int queueLimit, long rejected, long timedOut, long throttled) {}
 
     synchronized Stats stats() {
-        return new Stats(running.size(), capacity, waiting.size(), queueLimit, rejected, timedOut, throttled);
+        return new Stats(running.size(), capacity, waiting.size() + sharing.size(), queueLimit, rejected, timedOut, throttled);
     }
 }

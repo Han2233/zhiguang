@@ -34,6 +34,8 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -463,6 +465,21 @@ class CommentStoreTest {
     }
 
     @Test
+    void retriesAfterDegradedQuotesAndCachesAValidSummary() {
+        create(POST, 1, null, "作者说明");
+        var comment = create(POST, 2, null, "读者建议");
+        var points = List.of(new DiscussionWriter.Point("reader", "读者提出了一个建议",
+                List.of(new DiscussionWriter.Source(comment.id(), comment.body(), false))));
+        when(writer.summarize(anyList())).thenReturn(List.of(), points);
+
+        assertEquals("quotes", summaries.summarize(POST).mode());
+        var ready = summaries.summarize(POST);
+        assertEquals("summary", ready.mode());
+        assertSame(ready, summaries.summarize(POST));
+        verify(writer, times(2)).summarize(anyList());
+    }
+
+    @Test
     void invalidatesInFlightSummariesEvenIfAnUncitedCommentWasDeleted() {
         var removed = create(POST, 1, null, "过期内容");
         create(POST, 2, null, "会留下");
@@ -624,7 +641,12 @@ class CommentStoreTest {
     void rechecksCachedQuotesEvenIfARedactionDidNotChangeTheThreadCounters() {
         Comment reader = create(POST, 2, null, "之前的原话");
         create(POST, 1, null, "另一条补充");
+        // Exercise a genuinely cached response, not the retryable multi-comment fallback.
+        when(writer.summarize(discussion.read(POST).entries())).thenReturn(List.of(
+                new DiscussionWriter.Point("reader", "读者有补充",
+                        List.of(new DiscussionWriter.Source(reader.id(), reader.body(), false)))));
         var before = summaries.summarize(POST);
+        assertEquals("summary", before.mode());
         assertSame(before, summaries.summarize(POST));
         jdbc.update("UPDATE knowpost_comment SET body='新内容' WHERE id=?", id(reader));
         var refreshed = summaries.summarize(POST);

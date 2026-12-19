@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -24,10 +25,22 @@ final class AiMonitor {
 
     record Row(String requestId, long at, String entry, String outcome, String reason,
                long totalMs, Long firstTextMs, Long firstVerifiedMs, Map<String, Long> stagesMs,
-               List<AiTrace.Call> calls) {}
+               List<AiTrace.Call> calls, Map<String, Integer> cache) {
+        Row(String requestId, long at, String entry, String outcome, String reason,
+            long totalMs, Long firstTextMs, Long firstVerifiedMs, Map<String, Long> stagesMs, List<AiTrace.Call> calls) {
+            this(requestId, at, entry, outcome, reason, totalMs, firstTextMs, firstVerifiedMs, stagesMs, calls, Map.of());
+        }
+    }
     record Snapshot(long asOf, boolean truncated, int active, int requests, int errors,
                     Long firstTextP50, Long totalP95, int calls, long tokens, int missingUsage,
-                    BigDecimal costCny, int missingCost, List<Row> recent, AiDispatch.Snapshot dispatch) {
+                    BigDecimal costCny, int missingCost, List<Row> recent, AiDispatch.Snapshot dispatch, Map<String, Integer> cache) {
+        Snapshot(long asOf, boolean truncated, int active, int requests, int errors,
+                 Long firstTextP50, Long totalP95, int calls, long tokens, int missingUsage,
+                 BigDecimal costCny, int missingCost, List<Row> recent, AiDispatch.Snapshot dispatch) {
+            this(asOf, truncated, active, requests, errors, firstTextP50, totalP95, calls, tokens,
+                    missingUsage, costCny, missingCost, recent, dispatch, Map.of());
+        }
+
         Snapshot(long asOf, boolean truncated, int active, int requests, int errors,
                  Long firstTextP50, Long totalP95, int calls, long tokens, int missingUsage,
                  BigDecimal costCny, int missingCost, List<Row> recent) {
@@ -45,7 +58,7 @@ final class AiMonitor {
         if (history.size() == CAPACITY) evictedAt = Math.max(evictedAt, history.removeFirst().at());
         history.addLast(new Row(record.requestId(), Instant.parse(record.at()).toEpochMilli(),
                 record.entry(), record.outcome(), record.reason(), record.totalMs(), record.firstTextMs(),
-                record.firstVerifiedMs(), Map.copyOf(record.stagesMs()), List.copyOf(record.calls())));
+                record.firstVerifiedMs(), Map.copyOf(record.stagesMs()), List.copyOf(record.calls()), Map.copyOf(record.cache())));
     }
 
     private void prune(long now) {
@@ -70,9 +83,11 @@ final class AiMonitor {
         long tokens = 0;
         long[] first = new long[all.size()], total = new long[all.size()];
         var cost = BigDecimal.ZERO;
+        var cache = new LinkedHashMap<String, Integer>();
         for (Row row : all.reversed()) {
             if (row.at() < cutoff) continue;
             if (recent.size() < 50) recent.add(row);
+            row.cache().forEach((event, n) -> cache.merge(event, n, Integer::sum));
             total[count++] = row.totalMs();
             if (row.firstTextMs() != null) first[textCount++] = row.firstTextMs();
             if ("error".equals(row.outcome()) || "busy".equals(row.outcome())) errors++;
@@ -85,7 +100,8 @@ final class AiMonitor {
             }
         }
         return new Snapshot(now, truncated, running, count, errors, percentile(first, textCount, 0.50),
-                percentile(total, count, 0.95), calls, tokens, missingUsage, cost, missingCost, recent, dispatch == null ? null : dispatch.snapshot());
+                percentile(total, count, 0.95), calls, tokens, missingUsage, cost, missingCost, recent,
+                dispatch == null ? null : dispatch.snapshot(), Map.copyOf(cache));
     }
 
     private static Long percentile(long[] values, int count, double p) {

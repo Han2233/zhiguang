@@ -32,6 +32,45 @@ class AiDispatchTest {
     }
 
     @Test
+    void sharedWaitReleasesItsSeatButRetainsTheAccountAndQueueBoundUntilResume() {
+        limits.setCapacity(1);
+        limits.setQueueCapacity(1);
+        limits.setAccountBurst(1);
+        var d = new AiDispatch(limits, now::get);
+        var shared = reactor.core.publisher.Sinks.<String>one();
+        var waiting = d.stream(READER, 1L, null, () -> AiDispatch.waitForSummary(shared.asMono()).flux())
+                .single().toFuture();
+        assertEquals(0, d.snapshot().running());
+        assertEquals(1, d.snapshot().waiting());
+        assertEquals("account_busy", assertThrows(Busy.class, () -> d.blocking(SEARCH, 1L, () -> 1)).reason());
+        var active = d.stream(READER, 2L, null, Flux::never).subscribe();
+        assertEquals("queue_full", assertThrows(Busy.class, () -> d.blocking(READER, 3L, () -> 1)).reason());
+        now.addAndGet(Duration.ofSeconds(12).toNanos());
+        shared.tryEmitValue("verified").orThrow();
+        assertFalse(waiting.isDone());
+        assertEquals(1, d.snapshot().waiting());
+        active.dispose();
+        assertEquals("verified", waiting.join());
+        empty(d);
+    }
+
+    @Test
+    void cancellingWhileSharingOrReenteringFreesOwnerAndWaitingSlot() {
+        for (int i = 0; i < 100; i++) {
+            var d = new AiDispatch(limits);
+            var shared = reactor.core.publisher.Sinks.<String>one();
+            var wait = d.stream(READER, 1L, null, () -> AiDispatch.waitForSummary(shared.asMono()).flux()).subscribe();
+            var others = java.util.stream.LongStream.range(2, 5)
+                    .mapToObj(id -> d.stream(READER, id, null, Flux::never).subscribe()).toList();
+            var racing = CompletableFuture.runAsync(() -> shared.tryEmitEmpty());
+            wait.dispose();
+            racing.join();
+            others.forEach(reactor.core.Disposable::dispose);
+            empty(d);
+        }
+    }
+
+    @Test
     void priorityIsStableAndAnOlderBatchEventuallyGoesFirst() {
         limits.setCapacity(1);
         var d = new AiDispatch(limits, now::get);

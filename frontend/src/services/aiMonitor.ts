@@ -9,6 +9,7 @@ export type MonitorRow = {
   requestId: string; at: number; entry: string; outcome: string; reason: string;
   totalMs: number; firstTextMs?: number | null; firstVerifiedMs?: number | null;
   stagesMs: Record<string, number>; calls: MonitorCall[];
+  cache?: Record<string, number>;
 };
 export type DispatchSnapshot = {
   running: number; capacity: number; waiting: number; queueCapacity: number;
@@ -20,6 +21,7 @@ export type Snapshot = {
   calls: number; tokens: number; missingUsage: number; costCny: number; missingCost: number;
   firstTextP50?: number | null; totalP95?: number | null; recent: MonitorRow[];
   dispatch?: DispatchSnapshot | null;
+  cache?: Record<string, number>;
 };
 
 const path = "/api/v1/ai-monitor";

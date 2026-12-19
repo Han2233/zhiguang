@@ -17,6 +17,11 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 
 @Service
@@ -30,7 +35,9 @@ class DiscussionSummary {
     private final Cache<Version, Cached> cache = Caffeine.newBuilder()
             .maximumSize(128).expireAfterWrite(Duration.ofMinutes(5)).build();
 
-    private record Cached(Snapshot snapshot, Result result) {}
+    private final ConcurrentHashMap<Version, CompletableFuture<Cached>> inFlight = new ConcurrentHashMap<>();
+
+    private record Cached(Snapshot snapshot, Result result, boolean cacheable) {}
 
     record Result(long total, int sampled, String generatedAt, String mode, List<Point> points) {}
 
@@ -47,18 +54,71 @@ class DiscussionSummary {
         // Check visibility even on cache hits. Only a miss scans the whole candidate pool.
         var trace = AiTrace.current();
         Version version = trace.time("retrieval", () -> store.version(postId));
-        Cached cached = cache.getIfPresent(version);
-        if (cached != null) {
-            if (trace.time("verify", () -> store.matches(cached.snapshot()))) return cached.result();
-            cache.asMap().remove(version, cached);
+        Cached cached = findValid(postId, version, trace);
+        if (cached != null) return cached.result();
+
+        var mine = new CompletableFuture<Cached>();
+        var existing = inFlight.putIfAbsent(version, mine);
+        if (existing != null) {
+            trace.cache("summary_join");
+            Cached shared = trace.time("cache_wait", () -> await(existing));
+            verify(postId, version, shared, trace);
+            if (!shared.cacheable()) trace.outcome("fallback", "none");
+            return shared.result();
         }
-        Cached current = cache.get(version, this::generate);
-        // Recheck after waiting, including callers that shared another request's generation.
-        if (!trace.time("verify", () -> version.equals(store.version(postId)) && store.matches(current.snapshot()))) {
-            cache.asMap().remove(version, current);
+
+        try {
+            // A previous generation can complete between the first lookup and ownership.
+            cached = findValid(postId, version, trace);
+            if (cached == null) {
+                trace.cache("summary_miss");
+                cached = generate(version);
+                verify(postId, version, cached, trace);
+                if (cached.cacheable() && trace.reusable()) cache.put(version, cached);
+            }
+            mine.complete(cached);
+            return cached.result();
+        } catch (RuntimeException | Error failure) {
+            mine.completeExceptionally(failure);
+            throw failure;
+        } finally {
+            inFlight.remove(version, mine);
+        }
+    }
+
+    private Cached findValid(long postId, Version version, AiTrace trace) {
+        Cached cached = cache.getIfPresent(version);
+        if (cached == null) return null;
+        if (trace.time("verify", () -> version.equals(store.version(postId)) && store.matches(cached.snapshot()))) {
+            trace.cache("summary_hit");
+            return cached;
+        }
+        cache.asMap().remove(version, cached);
+        return null;
+    }
+
+    private void verify(long postId, Version version, Cached cached, AiTrace trace) {
+        if (!trace.time("verify", () -> version.equals(store.version(postId)) && store.matches(cached.snapshot()))) {
+            cache.asMap().remove(version, cached);
             throw changed();
         }
-        return current.result();
+    }
+
+    private static Cached await(CompletableFuture<Cached> existing) {
+        try {
+            return existing.get(45, TimeUnit.SECONDS);
+        } catch (TimeoutException timeout) {
+            AiTrace.current().outcome("busy", "cache_timeout");
+            throw new CommentStore.Problem(HttpStatus.SERVICE_UNAVAILABLE, "评论总结还在生成，请稍后再试。");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            AiTrace.current().outcome("cancelled", "downstream");
+            throw new CommentStore.Problem(HttpStatus.SERVICE_UNAVAILABLE, "已停止等待评论总结。");
+        } catch (ExecutionException failure) {
+            if (failure.getCause() instanceof RuntimeException runtime) throw runtime;
+            if (failure.getCause() instanceof Error error) throw error;
+            throw new IllegalStateException(failure);
+        }
     }
 
     private static CommentStore.Problem changed() {
@@ -73,10 +133,11 @@ class DiscussionSummary {
         try {
             Snapshot snapshot = AiTrace.current().time("retrieval", () -> store.read(version.postId()));
             if (!version.equals(snapshot.version())) throw changed();
-            if (snapshot.entries().isEmpty()) return new Cached(snapshot, result(snapshot, "empty", List.of()));
-            if (snapshot.entries().size() == 1) return new Cached(snapshot, excerpts(snapshot));
+            if (snapshot.entries().isEmpty()) return new Cached(snapshot, result(snapshot, "empty", List.of()), true);
+            if (snapshot.entries().size() == 1) return new Cached(snapshot, excerpts(snapshot), true);
             List<Point> points = writer.summarize(snapshot.entries());
-            return new Cached(snapshot, points.isEmpty() ? excerpts(snapshot) : result(snapshot, "summary", points));
+            if (points.isEmpty()) return new Cached(snapshot, excerpts(snapshot), false);
+            return new Cached(snapshot, result(snapshot, "summary", List.copyOf(points)), true);
         } finally {
             if (dispatch == null) slots.release();
         }

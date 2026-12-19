@@ -39,6 +39,11 @@ import java.util.Map;
 public class RagQueryService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AiDispatch dispatch;
+    private final PublicReadingSummaries summaries = new PublicReadingSummaries();
+
+    @Value("${zhiguang.ai.cache.enabled:true}")
+    private boolean cacheEnabled = true;
+
     private static final Logger log = LoggerFactory.getLogger(RagQueryService.class);
     private static final String LONG_OVERVIEW = """
             你是知光伴读，帮朋友快速读懂长文。输入是 JSON。question 是这次的阅读需求，previousQuestions 仅用于理解追问。
@@ -192,6 +197,25 @@ public class RagQueryService {
         if (pageSha != null && !pageSha.equalsIgnoreCase(
                 ArticleBodyReader.sha256(markdown.getBytes(StandardCharsets.UTF_8)))) throw new SourceChanged();
         String body = ReadingPassage.normalize(markdown);
+        boolean longArticle = body.length() > 8000;
+        // The generic answer API accepts caller-selected limits. Only the fixed reader presets
+        // with a verified page fingerprint and no conversation/focus may use a public digest.
+        var key = cacheEnabled && budget == READER_BUDGET && pageSha != null && focus == null
+                && history.questions().isEmpty() && history.answers().isEmpty()
+                ? PublicReadingSummaries.key(source.version(), sha, model, longArticle, reviewLong, question) : null;
+        trace.elapsed("retrieval", retrievalStart);
+        if (key == null) {
+            trace.cache("bypass");
+            return generate(source, body, question, topK, budget, streamText, history, focus, trace);
+        }
+        return summaries.read(key, trace, () -> trace.run("verify", () -> checkCurrent(source)),
+                () -> generate(source, body, question, topK, budget, streamText, history, null, trace));
+    }
+
+    private Flux<ReadingEvent> generate(KnowPostSource source, String body, String question, int topK, Budget budget,
+                                        boolean streamText, DialogueMemory history, ReadingFocus focus, AiTrace trace) {
+        long retrievalStart = System.nanoTime();
+        long id = source.id();
         var comment = focus instanceof ReadingFocus.Comment target ? currentComment(id, target.id()) : null;
         boolean longArticle = body.length() > 8000;
         boolean overview = focus == null && (longArticle

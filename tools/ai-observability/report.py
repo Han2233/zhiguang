@@ -13,7 +13,9 @@ import sys
 
 MARKER = 'AI_OBS '
 OUTCOMES = ('success', 'error', 'cancelled', 'busy', 'fallback', 'refused', 'unknown')
-STAGES = ('queue', 'dispatch_queue', 'model_queue', 'retrieval', 'read', 'evidence', 'verify', 'publish', 'record_failure')
+STAGES = ('queue', 'dispatch_queue', 'model_queue', 'cache_wait', 'retrieval', 'read', 'evidence', 'verify', 'publish', 'record_failure')
+CACHE_EVENTS = ('summary_hit', 'summary_miss', 'summary_join', 'evidence_hit', 'evidence_miss', 'evidence_join', 'bypass')
+CACHE_FIELDS = tuple(f'cache_{event}' for event in CACHE_EVENTS)
 CALL_FIELDS = ('seq', 'phase', 'route', 'ms', 'firstMs', 'result', 'input', 'cached', 'output', 'costCny', 'tariff', 'finish')
 LATENCY_FIELDS = ('totalMs', 'firstTextMs', 'firstVerifiedMs')
 
@@ -64,6 +66,13 @@ def parse(line):
         stages = {}
     row.update({f'{key}Ms': number(stages.get(key)) for key in STAGES})
 
+    counters = item.get('cache')
+    if not isinstance(counters, dict):
+        counters = {}
+    for event, field in zip(CACHE_EVENTS, CACHE_FIELDS):
+        value = counters.get(event)
+        row[field] = value if type(value) is int and 0 <= value <= 2**31 - 1 else 0
+
     op = item.get('operation')
     row['operation'] = op if isinstance(op, str) and re.fullmatch('[0-9a-f]{32}', op) else ''
     row['attempt'] = number(item.get('attempt')) if row['operation'] else None
@@ -111,6 +120,7 @@ def summarize(groups):
         yield {
             'entry': entry,
             'requests': len(rows),
+            **{field: sum(row[field] for row in rows) for field in CACHE_FIELDS},
             **{outcome: sum(row['outcome'] == outcome for row in rows) for outcome in OUTCOMES},
             'calls': sum(row['calls'] for row in rows),
             'callsMissingUsage': sum(row['callsMissingUsage'] for row in rows),
@@ -130,12 +140,12 @@ def summarize(groups):
 
 REQUEST_FIELDS = (
     'requestId', 'at', 'entry', 'operation', 'attempt', 'input', 'cached', 'output', 'modelMs', 'outcome', 'reason', *LATENCY_FIELDS,
-    *(f'{stage}Ms' for stage in STAGES),
+    *(f'{stage}Ms' for stage in STAGES), *CACHE_FIELDS,
     'calls', 'callsMissingUsage', 'callsMissingCost', 'knownPartialCostCny', 'costCny',
 )
 SUMMARY_FIELDS = (
     'entry', 'requests', *OUTCOMES, 'calls', 'callsMissingUsage', 'callsMissingCost',
-    'requestsMissingCost', 'knownPartialCostCny',
+    'requestsMissingCost', 'knownPartialCostCny', *CACHE_FIELDS,
     *(f'{field}{label}' for field in SUMMARY_TIMES for label in ('P50', 'P95')),
 )
 

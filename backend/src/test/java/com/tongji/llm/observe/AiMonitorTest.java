@@ -21,6 +21,27 @@ class AiMonitorTest {
     private final AiMonitor monitor = new AiMonitor();
 
     @Test
+    void aggregatesOnlySupportedCacheCountersInsideSelectedWindow() {
+        monitor.completed(new AiTrace.Request(1, "old", Instant.now().minusSeconds(1800).toString(), "reader",
+                "success", "none", 10L, null, null, Map.of(), List.of(), null, 0, Map.of("summary_hit", 3)));
+        var trace = new AiTrace("reader", monitor::completed, null);
+        for (String event : List.of("summary_hit", "summary_hit", "summary_join", "evidence_miss", "invalid")) {
+            trace.cache(event);
+        }
+        trace.cache(null);
+        trace.finish();
+        trace.cache("summary_hit");
+        AiTrace.OFF.cache("summary_hit");
+
+
+        var quarterHour = monitor.snapshot(15);
+        var recent = Map.of("summary_hit", 2, "summary_join", 1, "evidence_miss", 1);
+        assertEquals(recent, quarterHour.cache());
+        assertEquals(recent, quarterHour.recent().getFirst().cache());
+        assertEquals(Map.of("summary_hit", 5, "summary_join", 1, "evidence_miss", 1), monitor.snapshot(60).cache());
+    }
+
+    @Test
     void onlyAllowlistedAccessTokensWithMatchingIdentityCanReadMonitor() {
         var tokens = mock(JwtService.class, CALLS_REAL_METHODS);
         var controller = new AiMonitorController(tokens, monitor, Set.of(17L), true);
