@@ -19,16 +19,17 @@
 .live[data-error=true] span, .alert, .detail strong { color: var(--color-danger); }
 .live[data-error=true] span::before { box-shadow: 0 0 0 4px #fff1ed; }
 .live b { color: var(--color-primary-strong); font-weight: 500; }
-.controls select, .controls button {
+.range { min-width: 104px; }
+.controls > button {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
   background: var(--color-surface-soft);
   border-radius: 10px;
-  border: 1px solid transparent;
-  height: 32px;
-  cursor: pointer;
+  transition: background-color .16s;
 }
-.controls select { padding: 0 8px; }
-.controls button { width: 32px; display: grid; place-items: center; }
-.controls :hover { border-color: var(--color-border); }
+.controls > button:hover { background: #efefed; }
 .cards {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

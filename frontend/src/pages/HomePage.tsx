@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import AppLayout from "@/components/layout/AppLayout";
+import Select from "@/components/common/Select";
 import FeedCard from "@/components/cards/FeedCard";
 import { avatarFor, coverFor, demoSlug } from "@/components/cards/artwork";
 import { ChevronIcon, FlameIcon, GridIcon, HeartIcon, ListIcon, RefreshIcon } from "@/components/icons/Icon";
@@ -9,6 +10,11 @@ import type { FeedItem } from "@/types/knowpost";
 import { popularFirst } from "./discovery";
 import { useFeed } from "./useFeed";
 import styles from "./HomePage.module.css";
+
+const sortOptions = [
+  { value: "", label: "最新发布" },
+  { value: "likes", label: "最多点赞" }
+];
 
 const topics = [
   { name: "全部", match: /./ },
@@ -112,12 +118,8 @@ const HomeFeed = () => {
               onClick={() => change("topic", t === topics[0] ? undefined : t.name)}>{t.name}</button>
           ))}
         </div>
-        <label className={styles.sort}>
-          <select aria-label="排序" value={popular ? "likes" : ""} onChange={e => change("sort", e.target.value)}>
-            <option value="">最新发布</option><option value="likes">最多点赞</option>
-          </select>
-          <ChevronIcon width={16} height={16} />
-        </label>
+        <Select label="排序" value={popular ? "likes" : ""} options={sortOptions}
+          onChange={value => change("sort", value)} />
         <div className={styles.view}>
           <button aria-label="网格视图" aria-pressed={!list} onClick={() => change("view")}><GridIcon /></button>
           <button aria-label="列表视图" aria-pressed={list} onClick={() => change("view","list")}><ListIcon /></button>

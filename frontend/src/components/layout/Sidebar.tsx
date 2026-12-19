@@ -28,7 +28,7 @@ const Sidebar = () => {
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
-      if (event.target instanceof HTMLElement && event.target.closest("input,textarea,select,[contenteditable]")) return;
+      if (event.target instanceof HTMLElement && event.target.closest("input,textarea,select,[role='combobox'],[contenteditable]")) return;
       event.preventDefault();
       if (onSearch) document.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
       else input.current?.focus();

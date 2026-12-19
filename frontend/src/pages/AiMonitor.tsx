@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import Select from "@/components/common/Select";
 import { ChevronIcon, RefreshIcon } from "@/components/icons/Icon";
 import { canMonitor, duration, formatCost, totalUsage, watchMonitor } from "@/services/aiMonitor";
 import type { MonitorRow, Snapshot } from "@/services/aiMonitor";
 import styles from "./AiMonitor.module.css";
 
+const ranges = [
+  { value: "15", label: "近 15 分钟" },
+  { value: "60", label: "近 1 小时" },
+  { value: "1440", label: "近 24 小时" }
+];
 const entries: Record<string, string> = {
   reader: "文章伴读", selection: "划词问答", private_comment: "私下问", search: "搜索问答",
   overview: "多文总结", discussion: "评论总结", public_comment: "公开回复", legacy: "旧版伴读", writing: "创作摘要"
@@ -166,9 +172,8 @@ export default function AiMonitor({ token, onDenied }: { token: string; onDenied
           {!!data?.active && !failed && <b>{data.active} 进行中</b>}
         </div>
         <div className={styles.controls}>
-          <select aria-label="时间范围" value={minutes} onChange={event => setMinutes(Number(event.target.value))}>
-            <option value="15">近 15 分钟</option><option value="60">近 1 小时</option><option value="1440">近 24 小时</option>
-          </select>
+          <Select label="时间范围" value={String(minutes)} options={ranges}
+            className={styles.range} onChange={value => setMinutes(Number(value))} />
           <button type="button" title="刷新" aria-label="刷新监控" onClick={() => refresh.current?.()}>
             <RefreshIcon width={16} height={16} aria-hidden />
           </button>
