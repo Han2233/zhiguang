@@ -52,10 +52,10 @@ final class PublicReadingSummaries {
                 // The generator checks the source one last time before onComplete.
                 return Flux.defer(generate).doOnNext(digest::add)
                         .doOnComplete(() -> {
-                            var result = digest.finish();
+                            var result = digest.finish(trace);
                             // Only cancellation elects a replacement. A bad generation must not
                             // turn every joined reader into a separate model retry.
-                            publish(key, flight, result, digest.persistable() && trace.reusable(), result == null
+                            publish(key, flight, result, digest.persistable, result == null
                                     ? new IllegalStateException("No verifiable citation") : null);
                         })
                         .doOnError(error -> publish(key, flight, null, false, error))
@@ -98,12 +98,12 @@ final class PublicReadingSummaries {
     private static final class Digest {
         private final List<ReadingEvent> claims = new ArrayList<>(3);
         private boolean valid = true;
-        private boolean discarded;
+        private boolean persistable = true;
 
         void add(ReadingEvent event) {
             if ("delta".equals(event.type()) || "progress".equals(event.type())) return;
             if ("discard".equals(event.type())) {
-                discarded = true;
+                persistable = false;
                 return;
             }
             if ("claim".equals(event.type()) && claims.size() < 3 && event.line() != null && event.endLine() != null
@@ -114,10 +114,10 @@ final class PublicReadingSummaries {
 
         // A draft can hit the output limit yet the review can still return verified claims.
         // Deliver exactly those same final claims to current readers, without retaining a partial digest.
-        List<ReadingEvent> finish() {
-            return valid && !claims.isEmpty() ? List.copyOf(claims) : null;
+        List<ReadingEvent> finish(AiTrace trace) {
+            if (!valid || claims.isEmpty()) return null;
+            persistable &= trace.reusable();
+            return List.copyOf(claims);
         }
-
-        boolean persistable() { return valid && !discarded; }
     }
 }
