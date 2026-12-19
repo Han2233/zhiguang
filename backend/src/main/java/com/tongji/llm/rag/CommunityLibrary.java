@@ -51,12 +51,12 @@ class CommunityLibrary {
             else evidence.forEach(this, width, trace, scan, visitor);
         }
 
-        @Override public boolean equals(Object other) {
+        @Override public final boolean equals(Object other) {
             return other instanceof Article article && Objects.equals(row, article.row)
                     && Objects.equals(pageSha, article.pageSha) && Objects.equals(body, article.body);
         }
 
-        @Override public int hashCode() {
+        @Override public final int hashCode() {
             return 31 * (31 * Objects.hashCode(row) + Objects.hashCode(pageSha)) + Objects.hashCode(body);
         }
     }
