@@ -29,6 +29,13 @@ class CommunityWriter {
 
     // A dedicated streaming client keeps batch settings out of ordinary search and single-article chat.
     private ChatClient overviewClient;
+    private ChatClient focusedClient;
+
+    @Autowired
+    void useFocusedChat(FocusedChat chat) {
+        focusedClient = chat.client();
+    }
+
     @Value("${zhiguang.assistant.review-overview:true}")
     private boolean reviewOverview = true;
 
@@ -70,6 +77,11 @@ class CommunityWriter {
 
     Flux<CommunityAnswer> write(String question, DialogueMemory previous, CommunityEvidence evidence,
                                           boolean streamText, boolean overview) {
+        return write(question, previous, evidence, streamText, overview, () -> {});
+    }
+
+    Flux<CommunityAnswer> write(String question, DialogueMemory previous, CommunityEvidence evidence,
+                                boolean streamText, boolean overview, Runnable verify) {
         return Flux.defer(() -> {
             var supplied = !overview && AssistantDialogue.independentDefinition(question, previous.questions(),
                     evidence.blocks().stream().map(block -> block.passage().text()).toList())
@@ -78,22 +90,18 @@ class CommunityWriter {
             boolean requireSources = overview || AssistantDialogue.needsSource(question);
             boolean hasSources = !supplied.blocks().isEmpty();
             String system = overview ? OVERVIEW : AssistantDialogue.instructions(question, true, hasSources, requireSources);
-            ChatClient generator = overview && overviewClient != null ? overviewClient : client;
-            Flux<String> tokens = generator.prompt().system(system + previous.instructions(!requireSources)).user(prompt)
+            ChatClient generator = overview ? (overviewClient != null ? overviewClient : client)
+                    : FocusedChat.route(client, client, focusedClient, previous.questions().size(),
+                            requireSources, evidence.previews().size() > 2);
+            Flux<String> tokens = ModelStream.start(() -> generator.prompt().system(system + previous.instructions(!requireSources)).user(prompt)
                     .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(2048).build())
-                    .stream().content();
+                    .stream().content(), verify);
             if (overview && reviewOverview) {
                 return decode(tokens, supplied, false, false, true).collectList()
                         .flatMapMany(events -> review(generator, question, previous, supplied, streamText, events));
             }
             return decode(ClaimLines.modelFrames(tokens, streamText), supplied, streamText, !requireSources, overview);
-        }).timeout(Duration.ofSeconds(30)).switchOnFirst((first, stream) -> {
-            // Fall back to previews before any claim. A broken partial answer must be withdrawn.
-            if (first.isOnError()) {
-                return Flux.just(new Notice("insufficient", "刚才没能答上来，稍后再试一次吧。"));
-            }
-            return stream;
-        });
+        }).timeout(Duration.ofSeconds(30));
     }
 
     private static final String CHECK = """
@@ -204,7 +212,7 @@ class CommunityWriter {
                 : "这几篇里，我没找到能确认这一点的原话。";
         return Flux.defer(() -> new ClaimLines<CommunityAnswer>(json, row -> verify(row, evidence, overview), Notice::new, allowExplanation)
                 .decode(tokens, streamText, unavailable,
-                        () -> Flux.just(new Notice("insufficient", "这次回答没能核对清楚，再试一次吧。"))));
+                        () -> Flux.just(new CommunityAnswer.Failure("error", "UNAVAILABLE", "这次回答没能核对清楚，再试一次吧。"))));
     }
 
     /** Reject the entire conclusion if even one of its citations cannot be verified. */

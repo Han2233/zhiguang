@@ -3,6 +3,7 @@ import { CreateIcon } from "@/components/icons/Icon";
 import { ApiError, getBaseUrl } from "@/services/apiClient";
 import { computeSha256 } from "@/services/knowpostService";
 import { answerError, ArticleAnswerError, readArticleAnswer, type ArticleClaim, type ArticleAnswerEvent } from "@/services/articleAnswer";
+import { retryableContextCheck } from "@/services/chatVerification";
 import { ChatBookmark } from "./ChatBookmark";
 import { chatMessage, openChat } from "@/services/chatArchive";
 import { SavedChatError, readingChat, recoverReading, type Bookmark, type SavedChat } from "./savedChats";
@@ -58,6 +59,8 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [bookmark, setBookmark] = useState<Bookmark | null>(null);
   const [opening, setOpening] = useState(!!savedId);
+  const [retryOpen, setRetryOpen] = useState(false);
+  const [openAttempt, setOpenAttempt] = useState(0);
   const [openError, setOpenError] = useState("");
   const sourceHash = useRef("");
   // Only explicitly bookmarked turns survive navigation.
@@ -227,7 +230,6 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
     setCited(null);
     sourceHash.current = hash;
     followLatest.current = true;
-    setDraft("");
     topicStartedAfter.current = 0;
     setHistory(saved.slice(0, -1));
     setAnswer(saved.at(-1)!);
@@ -243,7 +245,10 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
         const mark = await openChat(accessToken, id, savedId, signal, restore);
         if (!signal.aborted) setBookmark(mark);
       } catch (reason) {
-        if (!signal.aborted) setOpenError(chatMessage(reason, "无法核对这条对话的原文。"));
+        if (!signal.aborted) {
+          setRetryOpen(retryableContextCheck(reason));
+          setOpenError(chatMessage(reason, "无法核对这条对话的原文。"));
+        }
       } finally {
         if (!signal.aborted) {
           setOpening(false);
@@ -255,18 +260,19 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
     };
     void load();
     return () => run.abort();
-  }, [savedId, id, source]);
+  }, [savedId, id, source, openAttempt]);
 
-  async function ask(input: string, target: Attachment | undefined = focus) {
+  async function ask(input: string, target: Attachment | undefined = focus, fromComposer = false) {
     const question = input.trim();
     if (!question || question.length > 400 || controller.current || opening) return;
     setOpenError("");
+    setRetryOpen(false);
     const run = new AbortController();
     controller.current = run;
     const { signal } = run;
     forgetSource();
     setCited(null);
-    if (question === draft.trim()) setDraft("");
+    if (fromComposer) setDraft("");
     const turnId = ++nextTurn.current;
     followLatest.current = true;
     const completed = answer?.phase === "done" ? [...history, answer] : history;
@@ -340,7 +346,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
     controller.current = null;
     forgetSource();
     setCited(null);
-    setAnswer(previous => previous && { ...previous, phase: "stopped", claims: [], pendingText: undefined, message: "已停止回答。" });
+    setAnswer(previous => previous && { ...previous, phase: "stopped", claims: [], pendingText: undefined, insufficient: undefined, explanation: undefined, message: "已停止回答。" });
   }
 
   function newChat() {
@@ -409,11 +415,17 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
       </div>
       {opening && <p role="status" className={chat.restore}>正在核对原文…</p>}
       {openError && <p role="alert" className={chat.restore}>{openError}</p>}
+      {retryOpen && <button className={styles.retry} type="button" onClick={() => {
+        setRetryOpen(false);
+        setOpenError("");
+        setOpening(true);
+        setOpenAttempt(attempt => attempt + 1);
+      }}>重新核对</button>}
       <ChatComposer id="article-question" inputRef={inputRef} draft={draft} setDraft={setDraft}
         sendLabel={focus?.kind === "comment" ? "私下发送" : "发送"}
         placeholder={answer?.phase === "done" && sameFocus(focus, answer.focus) && answer.id > topicStartedAfter.current
           ? "继续追问…" : focus?.kind === "comment" ? "问问这条评论…" : focus ? "问问这段话…" : "问问这篇文章…"}
-        busy={loading || opening} onSubmit={() => void ask(draft)} onStop={loading ? stop : undefined}>
+        busy={loading || opening} onSubmit={() => void ask(draft, focus, true)} onStop={loading ? stop : undefined}>
         {focus && <ReadingReference focus={focus} open={button => void visitFocus(focus, button)} remove={() => attach()} />}
       </ChatComposer>
       {cited && <button className={styles.returnAnswer} type="button" onClick={backToAnswer}>{cited.turnId ? "返回回答" : "返回提问"} ↑</button>}

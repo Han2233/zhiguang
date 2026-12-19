@@ -1,6 +1,6 @@
-import { apiFetch, getBaseUrl } from "./apiClient";
-import { readSearchAnswer, searchAnswerError } from "./searchAnswerEvents";
-import type { SearchAnswerEvent } from "./searchAnswerEvents";
+import { apiFetch, getBaseUrl } from "./apiClient.ts";
+import { readSearchAnswer, searchAnswerError } from "./searchAnswerEvents.ts";
+import type { SearchAnswerEvent } from "./searchAnswerEvents.ts";
 
 type SearchAnswerRequest = { question: string } & (
   { postIds?: string[]; overviewPostIds?: never; contextId?: never }
@@ -31,7 +31,8 @@ export async function checkSearchAnswer(contextId: string, accessToken: string, 
   const response = await apiFetch<{ valid: boolean }>("/api/v1/assistant/check", {
     method: "POST", accessToken, signal, body: { contextId }
   });
-  return response?.valid === true;
+  if (typeof response?.valid !== "boolean") throw new SyntaxError("Invalid response from assistant context check");
+  return response.valid;
 }
 
 export function restoreSearchAnswer(

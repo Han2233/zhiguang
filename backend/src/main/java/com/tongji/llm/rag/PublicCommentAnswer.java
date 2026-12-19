@@ -153,14 +153,14 @@ public class PublicCommentAnswer {
                 输出示例：若留言建议发车前留出换乘时间，读者追问“为什么”，输出
                 {"explanation":"换乘需要步行和找站台。多留几分钟，即使上一班稍有延误，也更有机会赶上下一班。"}
                 """;
-        // Multi-turn references and fact checks need the normal conversational model.
+        // Keep reasoning enabled for references to a thread or another article.
         ChatClient generator = trail.isEmpty() && !requireSources && focusedClient != null
                 ? focusedClient : client;
         String instructions = SYSTEM + AssistantDialogue.SPEAKERS + AssistantDialogue.CHECKS
                 + AssistantDialogue.chatStyle(question) + format + "只输出一个 JSON 对象，必须以 { 开始，以 } 结束。";
-        return generator.prompt().system(instructions).user(payload)
+        return ModelStream.start(() -> generator.prompt().system(instructions).user(payload)
                 .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(1536).build())
-                .stream().content()
+                .stream().content(), () -> library.verify(rows))
                 .collect(StringBuilder::new, (out, chunk) -> {
                     if (chunk.length() > MAX_JSON_LENGTH - out.length()) throw invalidAnswer();
                     out.append(chunk);

@@ -67,10 +67,10 @@ class OverviewGroundingTest {
         for (String bad : List.of("\"b\":3", "\"b\":-1", "\"b\":\"1\"", "\"b\":2.0", "\"d\":1",
                 "\"citations\":[1]", "\"b\":9999999999999999")) {
             var events = generate("{\"text\":\"周末开放\",\"a\":1," + bad + "}");
-            assertEquals("insufficient", events.getFirst().type(), bad);
+            assertEquals("error", events.getFirst().type(), bad);
         }
         var ordinary = writer.decode(Flux.just("{\"text\":\"周末开放\",\"citations\":[1]}"), evidence()).blockFirst();
-        assertEquals("insufficient", ordinary.type());
+        assertEquals("error", ordinary.type());
     }
 
     @Test
@@ -88,7 +88,7 @@ class OverviewGroundingTest {
                 .collectList().block(Duration.ofSeconds(5));
         assertTrue(result.stream().noneMatch(Claim.class::isInstance));
         assertFalse(json.writeValueAsString(result).contains("待核对的草稿"));
-        assertEquals("insufficient", result.getLast().type());
+        assertEquals("error", result.getLast().type());
     }
 
     @Test
@@ -130,7 +130,8 @@ class OverviewGroundingTest {
         http.start();
         try {
             writer.configureOverview("http://127.0.0.1:" + http.getAddress().getPort(), "fake", true);
-            writer.writeOverview("比较", List.of(), evidence(), true).collectList().block(Duration.ofSeconds(8));
+            var terminal = writer.writeOverview("比较", List.of(), evidence(), true).blockLast(Duration.ofSeconds(8));
+            assertInstanceOf(CommunityAnswer.Failure.class, terminal);
             var request = payload.get();
             assertNotNull(request);
             assertEquals("disabled", request.at("/thinking/type").asText());

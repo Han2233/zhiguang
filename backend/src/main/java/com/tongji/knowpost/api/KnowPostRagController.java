@@ -12,6 +12,8 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
@@ -40,9 +42,9 @@ public class KnowPostRagController {
             consumes = MediaType.APPLICATION_JSON_VALUE)
     public Flux<ReadingEvent> answer(@PathVariable("id") long id, @Valid @RequestBody ReadingRequest body,
                                      @RequestParam(name = "streamText", defaultValue = "false") boolean streamText) {
-        return ragQueryService.answerForReader(id, body.question(), body.contentSha256(), streamText,
+        return forReader(ragQueryService.answerForReader(id, body.question(), body.contentSha256(), streamText,
                 body.previousQuestions() == null ? List.of() : body.previousQuestions(), ReadingFocus.parse(body.focus()),
-                body.previousAnswers());
+                body.previousAnswers()));
     }
 
     /**
@@ -54,7 +56,16 @@ public class KnowPostRagController {
                                  @RequestParam(value = "question", required = false) String question,
                                  @RequestParam(value = "topK", defaultValue = "5") int topK,
                                  @RequestParam(value = "maxTokens", defaultValue = "1024") int maxTokens) {
-        return ragQueryService.streamAnswerFlux(id, question, topK, maxTokens);
+        return forReader(ragQueryService.streamAnswerFlux(id, question, topK, maxTokens));
+    }
+
+    // Capture the authenticated account on the MVC request thread, before switching schedulers.
+    // Both reader endpoints share a limit; the question, headers and article ID cannot pick the owner.
+    private static <T> Flux<T> forReader(Flux<T> response) {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof Jwt jwt)) return response;
+        long owner = Long.parseLong(jwt.getSubject());
+        return response.contextWrite(context -> context.put(RagQueryService.READER_OWNER, owner));
     }
 
     /**

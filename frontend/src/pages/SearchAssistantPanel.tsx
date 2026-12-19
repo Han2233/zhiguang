@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
+import { expiredLogin, retryableContextCheck } from "@/services/chatVerification";
 import { CreateIcon } from "@/components/icons/Icon";
 import { askSearchAssistant, checkSearchAnswer, restoreSearchAnswer } from "@/services/searchAssistant";
 import { SearchAnswerError, type SearchSource, type SearchAnswerEvent } from "@/services/searchAnswerEvents";
@@ -45,8 +46,13 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   const [turns, setTurns] = useState<SearchTurn[]>([]);
   const [active, setActive] = useState<(SearchTurn & { pendingText?: string; overview?: boolean }) | null>(null);
   const [checking, setChecking] = useState(!!restored || !!savedId);
+  const [retryRestore, setRetryRestore] = useState(false);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const [unverifiedContext, setUnverifiedContext] = useState<string>();
+  const recheckContext = useRef<(() => Promise<void>) | null>(null);
   const [opening, setOpening] = useState(false);
   const [status, setStatus] = useState("");
+  const [retryQuestion, setRetryQuestion] = useState("");
   const [notice, setNotice] = useState("");
   const [needsLogin, setNeedsLogin] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -60,7 +66,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   const scopeKey = selected.map(post => post.id).join(",");
   const priorScope = useRef(scopeKey);
   const contextId = turns.at(-1)?.contextId;
-  const busy = active !== null || checking || opening || (!!accessToken && isLoading);
+  const busy = active !== null || checking || opening || !!unverifiedContext || retryRestore || (!!accessToken && isLoading);
 
   // Make room for the answer above the composer, including on phones with a fixed bottom bar.
   const activeId = active?.id;
@@ -98,6 +104,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     const controller = new AbortController();
     restoreRequest.current = controller;
     const { signal } = controller;
+    let retainSnapshot = false;
     const verify = async () => {
       if (signal.aborted) return;
       try {
@@ -106,17 +113,24 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
           if (!signal.aborted) setBookmark(mark);
           return;
         }
-        const valid = await checkSearchAnswer(restored.contextId, accessToken, signal);
+        const current = readOpenCitation(owner);
+        const valid = current?.citationTicket === restored.citationTicket &&
+          await checkSearchAnswer(restored.contextId, accessToken, signal);
         if (signal.aborted) return;
         if (valid) {
           setTurns(restored.turns);
           setBookmark(restored.bookmark);
         } else setNotice("参考文章已经更新或回答已过期，请重新提问。");
       } catch (reason) {
-        if (!signal.aborted) setNotice(chatMessage(reason, "暂时无法核对原回答，请重试。"));
+        if (!signal.aborted) {
+          retainSnapshot = retryableContextCheck(reason);
+          setRetryRestore(retainSnapshot);
+          if (expiredLogin(reason)) setNeedsLogin(true);
+          setNotice(chatMessage(reason, "暂时无法核对原回答，请重试。"));
+        }
       } finally {
         if (!signal.aborted) {
-          discardOpenCitation();
+          if (!retainSnapshot) discardOpenCitation();
           setChecking(false);
           restoreRequest.current = null;
           window.requestAnimationFrame(() => {
@@ -129,7 +143,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     };
     queueMicrotask(verify);
     return () => controller.abort();
-  }, [restored, savedId]); // This effect validates the initial snapshot once, using the current account's token.
+  }, [restored, savedId, restoreAttempt]);
 
   useEffect(() => {
     if (priorScope.current === scopeKey) return;
@@ -145,15 +159,26 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     const recheck = async () => {
       if (pending || signal.aborted || request.current || citationRequest.current || document.hidden) return;
       pending = true;
+      const checkedContext = unverifiedContext ?? contextId;
       try {
-        const valid = await checkSearchAnswer(contextId, accessToken, signal);
-        if (valid || signal.aborted || request.current || citationRequest.current) return;
-        invalidate("参考文章已经更新或回答已过期，请重新提问。");
-      } catch {
-        if (!signal.aborted && !request.current && !citationRequest.current) invalidate("暂时无法核对原回答，请重新提问。");
+        const valid = await checkSearchAnswer(checkedContext, accessToken, signal) &&
+          (checkedContext === contextId || await checkSearchAnswer(contextId, accessToken, signal));
+        if (signal.aborted || request.current || citationRequest.current) return;
+        if (!valid) invalidate("参考文章已经更新或回答已过期，请重新提问。");
+        else if (unverifiedContext) {
+          setUnverifiedContext(undefined);
+          setNotice("");
+        }
+      } catch (error) {
+        if (!signal.aborted && !request.current && !citationRequest.current) handleCheckFailure(error, checkedContext);
       } finally {
         pending = false;
       }
+    };
+    recheckContext.current = recheck;
+    if (unverifiedContext) return () => {
+      controller.abort();
+      recheckContext.current = null;
     };
     document.addEventListener("visibilitychange", recheck);
     window.addEventListener("focus", recheck);
@@ -163,10 +188,23 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
       document.removeEventListener("visibilitychange", recheck);
       window.removeEventListener("focus", recheck);
       window.clearInterval(timer);
+      recheckContext.current = null;
     };
-  }, [contextId, accessToken, active, opening, checking]);
+  }, [contextId, accessToken, active, opening, checking, unverifiedContext]);
+
+  function handleCheckFailure(error: unknown, checkedContext: string) {
+    if (retryableContextCheck(error)) {
+      setUnverifiedContext(checkedContext);
+      setNotice("暂时无法核对原回答，请重试。");
+    } else {
+      if (expiredLogin(error)) setNeedsLogin(true);
+      invalidate(chatMessage(error, "原回答已无法访问，请重新提问。"));
+    }
+  }
 
   function invalidate(message: string) {
+    setUnverifiedContext(undefined);
+    setRetryRestore(false);
     discardOpenCitation();
     setTurns([]);
     setBookmark(null);
@@ -176,7 +214,10 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   function stop() {
     request.current?.abort();
     request.current = null;
-    if (active && !active.overview) setDraft(current => current || active.question);
+    if (active && !active.overview) {
+      setDraft(current => current || active.question);
+      setRetryQuestion(active.question);
+    }
     setActive(null);
     setStatus("");
   }
@@ -190,6 +231,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     citationRequest.current = null;
     setOpening(false);
     invalidate("");
+    setRetryQuestion("");
   }
 
   async function restore(data: SavedChat, signal: AbortSignal) {
@@ -206,7 +248,6 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     priorScope.current = saved.selected.map(post => post.id).join(",");
     onRestoreSelected(saved.selected);
     followLatest.current = true;
-    setDraft("");
     setNotice("");
     setStatus("");
     setTurns(saved.turns);
@@ -218,10 +259,10 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     navigate("/login", { state: { from } });
   }
 
-  async function submit(batch?: NonNullable<Props["overview"]>, expand?: Props["collectOverview"]) {
+  async function submit(batch?: NonNullable<Props["overview"]>, expand?: Props["collectOverview"], retry?: string) {
     const isOverview = !!(batch || expand);
     if (isOverview && (contextId || turns.length || selected.length || !accessToken || !owner || needsLogin)) return;
-    let question = batch?.question ?? (expand ? "总结最多前 100 篇" : draft.trim());
+    let question = retry ?? batch?.question ?? (expand ? "总结最多前 100 篇" : draft.trim());
     if (busy || !question || question.length > 400 || request.current) return;
     if (!accessToken || !owner || needsLogin) {
       await login(question);
@@ -236,7 +277,8 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     setActive({ ...turn, question: expand ? "总结最多前 100 篇" : question, overview: isOverview });
     setStatus(expand ? "正在收集搜索结果…" : "正在查找相关原文…");
     setNotice("");
-    if (!isOverview) setDraft("");
+    setRetryQuestion("");
+    if (!isOverview) setDraft(current => !retry || current.trim() === retry ? "" : current);
     try {
       if (expand) {
         try {
@@ -301,11 +343,15 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
       }
     } catch (error) {
       if (signal.aborted) return;
+      controller.abort();
       const failure = error instanceof SearchAnswerError ? error : new SearchAnswerError("连接中断，请重新提问。");
       if (failure.invalidatesContext) invalidate(failure.message);
       else setNotice(failure.message);
       setNeedsLogin(failure.needsLogin);
-      if (!isOverview) setDraft(current => current || question);
+      if (!isOverview) {
+        setDraft(current => current || question);
+        setRetryQuestion(question);
+      }
       setStatus("");
     } finally {
       if (request.current === controller) {
@@ -337,8 +383,8 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
           .flatMap((element, i) => element.open ? [i] : [])
       });
       navigate("/post/" + source.postId, { state: { assistantCitation: ticket } });
-    } catch {
-      if (!controller.signal.aborted) invalidate("暂时无法核对原回答，请重新提问。");
+    } catch (error) {
+      if (!controller.signal.aborted) handleCheckFailure(error, turnContext);
     } finally {
       if (citationRequest.current === controller) {
         citationRequest.current = null;
@@ -347,7 +393,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     }
   }
 
-  const shown = active ? [...turns, active] : turns;
+  const shown = unverifiedContext ? [] : active ? [...turns, active] : turns;
   const sendLabel = !accessToken || !owner || needsLogin ? "登录后发送" : "发送";
   const waiting = checking || opening;
 
@@ -368,7 +414,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
           </>}
           {owner && <ChatBookmark accessToken={accessToken} bookmark={bookmark} setBookmark={setBookmark}
             count={turns.length} disabled={busy} snapshot={() => searchChat(turns, selected)} />}
-          {shown.length > 0 && <button type="button" aria-label="新对话" title="新对话" onClick={() => {
+          {(shown.length > 0 || unverifiedContext || retryRestore) && <button type="button" aria-label="新对话" title="新对话" onClick={() => {
             newQuestion();
             setDraft("");
             inputRef.current?.focus();
@@ -395,6 +441,18 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
       </div>
       {waiting && <p className={styles.notice} role="status">正在核对原文…</p>}
       {notice && <p className={styles.notice} role="alert">{notice}</p>}
+
+      {(retryRestore || unverifiedContext) && <button className={styles.overview} type="button"
+        onClick={() => {
+          if (retryRestore) {
+            setRetryRestore(false);
+            setChecking(true);
+            setRestoreAttempt(attempt => attempt + 1);
+          } else void recheckContext.current?.();
+        }}>重新核对</button>}
+
+      {retryQuestion && retryQuestion !== draft.trim() && <button className={styles.overview}
+        type="button" disabled={busy} onClick={() => void submit(undefined, undefined, retryQuestion)}>重试上一问</button>}
 
       <ChatComposer id="search-question" inputRef={inputRef} draft={draft} setDraft={setDraft}
         busy={busy} sendLabel={sendLabel} suggestion={contextId ? undefined : searchInput.trim()}

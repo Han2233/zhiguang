@@ -260,16 +260,31 @@ class CommunityAnswerTest {
     }
 
     @Test
-    void modelFailureOrOptOutLeavesValidatedPreviewsButNoInventedClaims() {
+    void failedModelDoesNotCommitHistoryAndOptOutStillReturnsPreviews() {
         setup(Flux.error(new IllegalStateException("private error")));
         for (boolean enabled : List.of(true, false)) {
             ReflectionTestUtils.setField(service, "generation", enabled);
             var events = run(1, "问题", ids, null);
-            assertEquals(List.of("progress","progress","sources","insufficient","done"),
+            assertEquals(enabled ? List.of("progress","progress","sources","error")
+                            : List.of("progress","progress","sources","insufficient","done"),
                     events.stream().map(CommunityAnswer::type).toList());
+            if (enabled) assertEquals("UNAVAILABLE", ((Failure) events.getLast()).code());
             assertFalse(events.toString().contains("private error"));
         }
         verify(chat, times(1)).prompt();
+    }
+
+    @Test
+    void malformedAndTruncatedResponsesDoNotCommitHistoryButARealAbstentionCan() {
+        for (Flux<String> tokens : List.of(Flux.<String>empty(), Flux.just("{invalid"))) {
+            setup(tokens);
+            var events = run(1, "问题", ids, null);
+            assertEquals("UNAVAILABLE", assertInstanceOf(Failure.class, events.getLast()).code());
+            assertTrue(events.stream().noneMatch(Done.class::isInstance));
+        }
+        setup(Flux.just("{\"insufficient\":true}"));
+        assertEquals(List.of("progress","progress","sources","insufficient","done"),
+                run(1, "问题", ids, null).stream().map(CommunityAnswer::type).toList());
     }
 
     @Test

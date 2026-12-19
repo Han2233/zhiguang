@@ -69,7 +69,7 @@ class EvidenceSpansTest {
         for (String refs : List.of("[1,3]", "[1,1]", "[1,2,2,1]", "[1,\"2\"]", "1", "[]",
                 "[0],\"citations\":[{\"block\":1,\"quote\":\"仅限周三。\"}]")) {
             var row = "{\"text\":\"无效\",\"refs\":" + refs + "}";
-            assertEquals("insufficient", writer.decode(Flux.just(row), evidence).single().block().type(), refs);
+            assertEquals("error", writer.decode(Flux.just(row), evidence).single().block().type(), refs);
         }
         var result = writer.decode(Flux.just("{\"text\":\"只有周三公布了价格\",\"refs\":[2,1]}"), evidence)
                 .single().block();

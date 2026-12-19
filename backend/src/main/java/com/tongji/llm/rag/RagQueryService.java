@@ -31,7 +31,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Semaphore;
 
 @Service
 @RequiredArgsConstructor
@@ -65,7 +64,8 @@ public class RagQueryService {
     private final ArticleBodyReader reader;
     private final ObjectMapper json;
     private final PrivateCommentSource comments;
-    private final Semaphore slots = new Semaphore(3);
+    public static final String READER_OWNER = "zhiguang.reader.owner";
+    private final ReadingAdmission admission = new ReadingAdmission(3, Duration.ofMillis(3500));
     private final Scheduler vectorReads = Schedulers.newBoundedElastic(3, 1, "reading-vector", 30, true);
 
     @PreDestroy
@@ -74,6 +74,7 @@ public class RagQueryService {
     }
 
     private ChatClient focusedClient;
+    private ChatClient balancedClient;
 
     @Value("${zhiguang.qa.review-long:true}")
     private boolean reviewLong = true;
@@ -81,6 +82,7 @@ public class RagQueryService {
     @Autowired
     void useFocusedChat(FocusedChat chat) {
         focusedClient = chat.client();
+        balancedClient = chat.balanced();
     }
 
     @Value("${zhiguang.qa.enabled:true}")
@@ -141,10 +143,9 @@ public class RagQueryService {
                 || topK < 1 || topK > 8) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请检查问题和请求范围");
         }
-        return Flux.defer(() -> {
+        return Flux.deferContextual(context -> {
             if (!enabled) return Flux.just(ReadingEvent.message("error", "伴读暂时关闭，仍可阅读原文。"));
-            if (!slots.tryAcquire()) return Flux.just(ReadingEvent.message("error", "同时提问的人较多，请稍后再试。"));
-            return Flux.just(ReadingEvent.message("progress", "正在核对原文…"))
+            return admission.run(context.getOrDefault(READER_OWNER, null), () -> Flux.just(ReadingEvent.message("progress", "正在核对原文…"))
                     .concatWith(Flux.defer(() -> prepare(id, question.strip(), pageSha, topK, budget, streamText, history.relevant(question), focus))
                             .subscribeOn(Schedulers.boundedElastic()))
                     .concatWithValues(ReadingEvent.message("done", null))
@@ -157,8 +158,7 @@ public class RagQueryService {
                         if (!changed) log.warn("Reading failed for {} ({})", id, failure.getClass().getSimpleName());
                         return Flux.just(ReadingEvent.message("error", changed
                                 ? "原文已更新或暂不可读，请刷新后重试。" : "暂时无法生成回答，请稍后重试。"));
-                    })
-                    .doFinally(signal -> slots.release());
+                    }));
         });
     }
 
@@ -272,16 +272,21 @@ public class RagQueryService {
                     若读者要求核对原文或问具体事件，不适用这个例子，改为引用能查证的事实，无法确认的部分明确说出来。
                     """;
         }
-        // Keep the normal conversational client for private replies, procedures and
-        // fact checks. Only clear requests to explain a selection use the fast client.
-        ChatClient generator = focus instanceof ReadingFocus.Selection && focusedClient != null
-                && ReadingFocus.Selection.asksForExplanation(question) ? focusedClient : chatClient;
+        // The short local path excludes long-document synthesis and comment threads.
+        boolean local = focus instanceof ReadingFocus.Selection || focus == null && !longArticle;
+        boolean detailedSelection = focus instanceof ReadingFocus.Selection
+                && !ReadingFocus.Selection.asksForExplanation(question);
+        ChatClient generator = local && READER_BUDGET.equals(budget)
+                ? FocusedChat.route(chatClient, balancedClient, focusedClient,
+                        history.questions().size(), requireSources, detailedSelection)
+                : chatClient;
         boolean reviewAnswer = reviewLong && longArticle && focus == null && !independent && READER_BUDGET.equals(budget);
         int maxTokens = summary != null ? budget.longOverview() : reviewAnswer ? LONG_QA_TOKENS : budget.standard();
-        Flux<String> tokens = generator.prompt().system(system + history.instructions(!requireSources)).user(prompt)
+        String instructions = system + history.instructions(!requireSources);
+        Flux<String> tokens = ModelStream.start(() -> generator.prompt().system(instructions).user(prompt)
                 .options(DeepSeekChatOptions.builder().model(model).temperature(0.2)
                         .maxTokens(maxTokens).build())
-                .stream().content();
+                .stream().content(), verify);
         var decoder = new ReadingClaims(json, supplied);
         Flux<ReadingEvent> result;
         if (reviewAnswer) {

@@ -56,7 +56,7 @@ final class ClaimLines<T> {
         // A fresh source check precedes every outbound frame. Combine nearby model chunks so
         // a burst of small tokens does not queue a database round trip per character.
         return streamText
-                ? tokens.bufferTimeout(24, Duration.ofMillis(50), true).map(batch -> String.join("", batch))
+                ? tokens.bufferTimeout(48, Duration.ofMillis(125), true).map(batch -> String.join("", batch))
                 : tokens;
     }
 

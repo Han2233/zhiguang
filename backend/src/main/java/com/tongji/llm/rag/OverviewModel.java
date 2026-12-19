@@ -19,6 +19,10 @@ final class OverviewModel {
     private OverviewModel() {}
 
     static DeepSeekApi api(String url, String key) {
+        return api(url, key, false);
+    }
+
+    static DeepSeekApi api(String url, String key, boolean lowReasoning) {
         var plain = new ObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_NULL);
         var module = new SimpleModule();
         module.addSerializer(DeepSeekApi.ChatCompletionRequest.class, new JsonSerializer<>() {
@@ -26,7 +30,8 @@ final class OverviewModel {
             public void serialize(DeepSeekApi.ChatCompletionRequest request, JsonGenerator gen,
                                   SerializerProvider provider) throws IOException {
                 ObjectNode body = plain.valueToTree(request);
-                body.putObject("thinking").put("type", "disabled");
+                if (lowReasoning) body.put("reasoning_effort", "low");
+                else body.putObject("thinking").put("type", "disabled");
                 gen.writeTree(body);
             }
         });

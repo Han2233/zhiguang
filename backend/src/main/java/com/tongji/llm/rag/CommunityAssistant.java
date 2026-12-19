@@ -223,7 +223,8 @@ class CommunityAssistant {
             if (rows.isEmpty() && !AssistantDialogue.standaloneQuestion(question)) {
                 return Flux.just(new Notice("insufficient", "这段对话还没有关联知文。可以新开对话，选好文章再问我。"));
             }
-            return writer.write(question, history.relevant(question), evidence, streamText, overview);
+            return writer.write(question, history.relevant(question), evidence, streamText, overview,
+                    () -> { if (!rows.isEmpty()) library.verify(rows); });
         });
         // Verify all input rows immediately before each emission. Group small streaming
         // updates to avoid running a 100-row SQL query for every individual token.
@@ -245,6 +246,8 @@ class CommunityAssistant {
                 .concatWith(Mono.fromCallable(() -> {
                     if (!rows.isEmpty()) library.verify(rows);
                     return new Done("done", remember(owner, rows, history.append(question, answer.toString())));
-                }).subscribeOn(Schedulers.boundedElastic()));
+                }).subscribeOn(Schedulers.boundedElastic()))
+                // Deliver a failed decode only after the source check. Do not subscribe to remember().
+                .takeUntil(Failure.class::isInstance);
     }
 }
