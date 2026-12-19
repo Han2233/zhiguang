@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tongji.llm.service.KnowPostDescriptionService;
+import com.tongji.llm.observe.AiTrace;
 import com.tongji.common.exception.BusinessException;
 import com.tongji.common.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -40,22 +41,26 @@ public class KnowPostDescriptionServiceImpl implements KnowPostDescriptionServic
         if (content == null || content.isBlank()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "正文内容不能为空");
         }
+        var trace = AiTrace.current();
         try {
             String article = content.replace("\r\n", "\n").replace('\r', '\n');
             String user = JSON.writeValueAsString(Map.of("article", article));
             for (int attempt = 0; attempt < 2; attempt++) {
+                if (attempt > 0) trace.repair();
                 String system = attempt == 0 ? SYSTEM : SYSTEM + """
                         上一次的格式、长度或原文摘录未通过检查。重新生成，控制在 40 字内，仔细核对 evidence 是否逐字出现在原文中。
                         """;
                 String result = chatClient.prompt().system(system).user(user)
                         .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(1536).build())
                         .call().content();
-                String checked = verifiedDescription(result, article);
+                String checked = trace.time("verify", () -> verifiedDescription(result, article));
                 if (checked != null) return checked;
             }
         } catch (Exception unavailable) {
+            trace.failed(unavailable);
             throw failure();
         }
+        trace.outcome("error", "invalid_answer");
         throw failure();
     }
 

@@ -1,5 +1,6 @@
 package com.tongji.llm.rag;
 
+import com.tongji.llm.observe.AiTrace;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
@@ -26,12 +27,23 @@ final class ReadingAdmission {
     private record Ticket(Long owner, Sinks.Empty<Void> ready) {}
 
     Flux<ReadingEvent> run(Long owner, Supplier<Flux<ReadingEvent>> work) {
-        return Flux.using(() -> enter(owner), ticket -> {
-            if (ticket.ready() == null) return busy();
-            return ticket.ready().asMono().thenReturn(true)
-                    .timeout(patience, Mono.just(false))
-                    .flatMapMany(admitted -> admitted ? work.get() : busy());
-        }, this::leave);
+        return Flux.deferContextual(context -> {
+            var trace = AiTrace.from(context);
+            long start = System.nanoTime();
+            return Flux.using(() -> enter(owner), ticket -> {
+                if (ticket.ready() == null) {
+                    trace.elapsed("queue", start);
+                    trace.outcome("busy", "admission");
+                    return busy();
+                }
+                return AiTrace.timed("queue", ticket.ready().asMono().thenReturn(true)
+                        .timeout(patience, Mono.just(false)))
+                        .flatMapMany(admitted -> {
+                            if (!admitted) trace.outcome("busy", "queue_timeout");
+                            return admitted ? work.get() : busy();
+                        });
+            }, this::leave);
+        });
     }
 
     private static Flux<ReadingEvent> busy() {

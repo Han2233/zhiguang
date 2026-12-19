@@ -56,7 +56,7 @@ export function commentsFor(postId: string, token?: string) {
       return apiFetch<CommentPage>(path + "?" + params, { accessToken, signal });
     },
     summary(signal: AbortSignal) {
-      return apiFetch<DiscussionDigest>(path + "/summary", { method: "POST", accessToken, signal });
+      return apiFetch<DiscussionDigest>(path + "/summary", { method: "POST", accessToken, signal, aiEntry: "discussion" });
     },
     locate(id: string, signal: AbortSignal) {
       return apiFetch<CommentPath>(path + "/" + encodeURIComponent(id), { accessToken, signal });

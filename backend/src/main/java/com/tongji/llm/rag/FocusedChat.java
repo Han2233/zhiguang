@@ -1,5 +1,6 @@
 package com.tongji.llm.rag;
 
+import com.tongji.llm.observe.ObservedModel;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.deepseek.DeepSeekChatModel;
 import org.springframework.beans.factory.annotation.Value;
@@ -27,7 +28,7 @@ final class FocusedChat {
     private static ChatClient build(String url, String key, boolean lowReasoning) {
         var chat = DeepSeekChatModel.builder().deepSeekApi(OverviewModel.api(url, key, lowReasoning))
                 .retryTemplate(RetryTemplate.builder().maxAttempts(1).build()).build();
-        return ChatClient.builder(chat).build();
+        return ObservedModel.client(chat, lowReasoning ? "low" : "quick");
     }
 
     // Preserve full reasoning for revisiting earlier decisions, explicit source checks

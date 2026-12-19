@@ -1,5 +1,6 @@
 package com.tongji.llm.rag;
 
+import com.tongji.llm.observe.AiTrace;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.tongji.knowpost.cache.PublicFeedRevision;
@@ -101,7 +102,7 @@ class CommunityLibrary {
 
     /** Re-read the selected objects and verify their bytes even on a warm ranking cache. */
     Mono<List<Article>> read(List<CommunitySource> selection) {
-        return Flux.fromIterable(selection)
+        return AiTrace.timed("read", Flux.fromIterable(selection)
                 .flatMapSequential(row -> Mono.fromCallable(() -> {
                     String raw;
                     try {
@@ -113,6 +114,6 @@ class CommunityLibrary {
                     return new Article(row, ArticleBodyReader.sha256(raw.getBytes(StandardCharsets.UTF_8)),
                             ReadingPassage.normalize(raw));
                 }).subscribeOn(Schedulers.boundedElastic()), 4, 1)
-                .collectList();
+                .collectList());
     }
 }

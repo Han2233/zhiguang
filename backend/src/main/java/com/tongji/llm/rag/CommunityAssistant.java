@@ -1,5 +1,6 @@
 package com.tongji.llm.rag;
 
+import com.tongji.llm.observe.AiTrace;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.tongji.knowpost.model.CommunitySource;
@@ -132,17 +133,21 @@ class CommunityAssistant {
 
     private Flux<CommunityAnswer> run(long owner, String question, List<Long> selection, String contextId,
                                        boolean streamText, boolean overview) {
-        return Flux.defer(() -> {
+        var trace = AiTrace.current();
+        if (overview) trace.entry("overview");
+        Flux<CommunityAnswer> result = Flux.defer(() -> {
+            if (!enabled) trace.outcome("error", "disabled");
             if (!enabled) return Flux.just(new Failure("error", "UNAVAILABLE", "问知光暂时关闭。"));
             var busy = new Failure("error", "BUSY", "请稍后再问。");
-            if (!reserve(owner)) return Flux.just(busy);
+            if (!trace.time("queue", () -> reserve(owner))) return Flux.just(busy);
             String status = contextId != null ? "正在复核上一轮的原文…" :
                     selection == null ? "正在检索站内公开知文…" : "正在核对选中的知文…";
             return Flux.<CommunityAnswer>just(new Notice("progress", status))
-                    .concatWith(Flux.defer(() -> prepare(owner, question, selection, contextId, streamText, overview))
+                    .concatWith(Flux.defer(() -> prepare(owner, question, selection, contextId, streamText, overview, trace))
                             .subscribeOn(Schedulers.boundedElastic()))
                     .timeout(Duration.ofSeconds(40))
                     .onErrorResume(failure -> {
+                        trace.failed(failure);
                         if (failure instanceof SourceChanged) {
                             return Flux.just(new Failure("error", "SOURCE_CHANGED", "有文章已更新或不可读，请重新选择。"));
                         }
@@ -154,41 +159,56 @@ class CommunityAssistant {
                     })
                     .doFinally(signal -> release(owner));
         });
+        return trace.stream(result, event -> {
+            if (event instanceof Claim claim) trace.event(event.type(), claim.text());
+            if (event instanceof Notice notice) trace.event(event.type(), notice.text());
+            if (event instanceof Failure failure) {
+                switch (failure.code()) {
+                    case "BUSY" -> trace.outcome("busy", "admission");
+                    case "SOURCE_CHANGED" -> trace.outcome("error", "source_changed");
+                    case "CONTEXT_EXPIRED" -> trace.outcome("error", "context_expired");
+                    default -> trace.event("error", null);
+                }
+            }
+        });
     }
 
-    private Flux<CommunityAnswer> prepare(long owner, String question, List<Long> ids, String contextId, boolean streamText, boolean overview) {
+    private Flux<CommunityAnswer> prepare(long owner, String question, List<Long> ids, String contextId, boolean streamText, boolean overview, AiTrace trace) {
+        long start = System.nanoTime();
         Context prior = contextId == null ? null : resume(owner, contextId);
         Mono<Selection> selection;
         if (prior != null) selection = Mono.just(new Selection(prior.dependencies, false));
         else if (ids != null) selection = Mono.just(new Selection(library.current(ids), false));
         else selection = library.discover(question);
-        return selection.flatMapMany(result -> {
+        return selection.doOnError(e -> trace.elapsed("retrieval", start)).flatMapMany(result -> {
+            trace.elapsed("retrieval", start);
             var history = prior == null ? new DialogueMemory(List.of(), null) : prior.history;
             if (result.rows().isEmpty()) {
                 // Only automatic discovery may start a conversation without documents.
                 // An inaccessible selection or revoked context must never fall back to this path.
                 if (ids == null && generation && (prior != null || AssistantDialogue.standaloneQuestion(question))) {
-                    return respond(owner, question, history, List.of(), new CommunityEvidence(List.of(), List.of()), streamText);
+                    return respond(owner, question, history, List.of(), new CommunityEvidence(List.of(), List.of()), streamText, trace);
                 }
                 String message = result.partial() ? "有些文章暂时读不到，能读到的内容里还没找到相关原文。" : "还没找到相关知文，试试换个关键词吧。";
                 return Flux.just(new Notice("insufficient", message), new Done("done", null));
             }
             if (overview || result.rows().size() > 5) {
-                return summarize(owner, question, history, result.rows(), streamText);
+                return summarize(owner, question, history, result.rows(), streamText, trace);
             }
             String status = result.partial() ? "部分知文暂时不可读，正在核对可用原文…" : "正在核对 " + result.rows().size() + " 篇知文…";
             return Flux.<CommunityAnswer>just(new Notice("progress", status))
                     .concatWith(library.read(result.rows()).flatMapMany(articles -> {
-                        CommunityEvidence evidence = CommunityEvidence.select(articles,
-                                AssistantDialogue.retrievalQuery(question, history.relevant(question).questions()));
-                        return respond(owner, question, history, result.rows(), evidence, streamText);
+                        CommunityEvidence evidence = trace.time("evidence", () -> CommunityEvidence.select(articles,
+                                AssistantDialogue.retrievalQuery(question, history.relevant(question).questions())));
+                        return respond(owner, question, history, result.rows(), evidence, streamText, trace);
                     }));
         });
     }
 
     /** Freeze the SQL snapshot and consume at most four bodies at once, even on a 100-post follow-up. */
     private Flux<CommunityAnswer> summarize(long owner, String question, DialogueMemory history,
-                                             List<CommunitySource> rows, boolean streamText) {
+                                             List<CommunitySource> rows, boolean streamText, AiTrace trace) {
+        trace.entry("overview");
         var digests = new ArrayList<CommunityOverview.Digest>(rows.size());
         // Keep the topic and subsequent constraints, without scoring boilerplate such as the batch size.
         String query = AssistantDialogue.retrievalQuery(CommunityRanker.retrievalTopic(question),
@@ -198,33 +218,35 @@ class CommunityAssistant {
                     if (articles.size() != batch.size()) throw new SourceChanged();
                     for (int i = 0; i < batch.size(); i++) {
                         if (!articles.get(i).row().equals(batch.get(i))) throw new SourceChanged();
-                        digests.add(CommunityOverview.extract(articles.get(i), query, rows.size()));
+                        var article = articles.get(i);
+                        digests.add(trace.time("evidence", () -> CommunityOverview.extract(article, query, rows.size())));
                     }
                     return (CommunityAnswer) new Notice("progress", "已核对 " + digests.size() + "/" + rows.size() + " 篇");
                 }), 1)
                 .concatWith(Flux.defer(() -> {
                     if (digests.size() != rows.size()) throw new SourceChanged();
-                    return respond(owner, question, history, rows, CommunityOverview.combine(digests), streamText, true);
+                    return respond(owner, question, history, rows, trace.time("evidence",
+                            () -> CommunityOverview.combine(digests)), streamText, true, trace);
                 }).subscribeOn(Schedulers.boundedElastic()));
     }
 
     private Flux<CommunityAnswer> respond(long owner, String question, DialogueMemory history,
-                                          List<CommunitySource> rows, CommunityEvidence evidence, boolean streamText) {
-        return respond(owner, question, history, rows, evidence, streamText, false);
+                                          List<CommunitySource> rows, CommunityEvidence evidence, boolean streamText, AiTrace trace) {
+        return respond(owner, question, history, rows, evidence, streamText, false, trace);
     }
 
     private Flux<CommunityAnswer> respond(long owner, String question, DialogueMemory history,
-                                          List<CommunitySource> rows, CommunityEvidence evidence, boolean streamText, boolean overview) {
-        if (!rows.isEmpty()) library.verify(rows);
+                                          List<CommunitySource> rows, CommunityEvidence evidence, boolean streamText, boolean overview, AiTrace trace) {
+        if (!rows.isEmpty()) trace.run("verify", () -> library.verify(rows));
         var sources = new Sources("sources", evidence.previews());
         Flux<CommunityAnswer> claims = Flux.defer(() -> {
-            if (!rows.isEmpty()) library.verify(rows);
+            if (!rows.isEmpty()) trace.run("verify", () -> library.verify(rows));
             if (!generation) return Flux.just(new Notice("insufficient", "AI 总结暂时关闭，仍可查看原文。"));
             if (rows.isEmpty() && !AssistantDialogue.standaloneQuestion(question)) {
                 return Flux.just(new Notice("insufficient", "这段对话还没有关联知文。可以新开对话，选好文章再问我。"));
             }
             return writer.write(question, history.relevant(question), evidence, streamText, overview,
-                    () -> { if (!rows.isEmpty()) library.verify(rows); });
+                    () -> { if (!rows.isEmpty()) trace.run("verify", () -> library.verify(rows)); });
         });
         // Verify all input rows immediately before each emission. Group small streaming
         // updates to avoid running a 100-row SQL query for every individual token.
@@ -236,7 +258,7 @@ class CommunityAssistant {
         var answer = new StringJoiner("\n");
         return Flux.<CommunityAnswer>just(sources)
                 .concatWith(batches.concatMap(batch -> Mono.fromCallable(() -> {
-                    if (!rows.isEmpty()) library.verify(rows);
+                    if (!rows.isEmpty()) trace.run("verify", () -> library.verify(rows));
                     return batch;
                 }).subscribeOn(Schedulers.boundedElastic()).flatMapMany(Flux::fromIterable), 1))
                 .doOnNext(event -> {
@@ -244,7 +266,7 @@ class CommunityAssistant {
                     if (event instanceof Notice notice && "explanation".equals(notice.type())) answer.add(notice.text());
                 })
                 .concatWith(Mono.fromCallable(() -> {
-                    if (!rows.isEmpty()) library.verify(rows);
+                    if (!rows.isEmpty()) trace.run("verify", () -> library.verify(rows));
                     return new Done("done", remember(owner, rows, history.append(question, answer.toString())));
                 }).subscribeOn(Schedulers.boundedElastic()))
                 // Deliver a failed decode only after the source check. Do not subscribe to remember().

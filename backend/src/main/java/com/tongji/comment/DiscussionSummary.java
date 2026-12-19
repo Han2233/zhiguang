@@ -4,6 +4,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.tongji.comment.DiscussionStore.Snapshot;
 import com.tongji.comment.DiscussionStore.Version;
+import com.tongji.llm.observe.AiTrace;
 import com.tongji.llm.rag.DiscussionWriter;
 import com.tongji.llm.rag.DiscussionWriter.Entry;
 import com.tongji.llm.rag.DiscussionWriter.Point;
@@ -32,15 +33,16 @@ class DiscussionSummary {
 
     Result summarize(long postId) {
         // Check visibility even on cache hits. Only a miss scans the whole candidate pool.
-        Version version = store.version(postId);
+        var trace = AiTrace.current();
+        Version version = trace.time("retrieval", () -> store.version(postId));
         Cached cached = cache.getIfPresent(version);
         if (cached != null) {
-            if (store.matches(cached.snapshot())) return cached.result();
+            if (trace.time("verify", () -> store.matches(cached.snapshot()))) return cached.result();
             cache.asMap().remove(version, cached);
         }
         Cached current = cache.get(version, this::generate);
         // Recheck after waiting, including callers that shared another request's generation.
-        if (!version.equals(store.version(postId)) || !store.matches(current.snapshot())) {
+        if (!trace.time("verify", () -> version.equals(store.version(postId)) && store.matches(current.snapshot()))) {
             cache.asMap().remove(version, current);
             throw changed();
         }
@@ -52,9 +54,12 @@ class DiscussionSummary {
     }
 
     private Cached generate(Version version) {
-        if (!slots.tryAcquire()) throw new CommentStore.Problem(HttpStatus.TOO_MANY_REQUESTS, "知光有点忙，请稍后再试。");
+        if (!slots.tryAcquire()) {
+            AiTrace.current().outcome("busy", "capacity");
+            throw new CommentStore.Problem(HttpStatus.TOO_MANY_REQUESTS, "知光有点忙，请稍后再试。");
+        }
         try {
-            Snapshot snapshot = store.read(version.postId());
+            Snapshot snapshot = AiTrace.current().time("retrieval", () -> store.read(version.postId()));
             if (!version.equals(snapshot.version())) throw changed();
             if (snapshot.entries().isEmpty()) return new Cached(snapshot, result(snapshot, "empty", List.of()));
             if (snapshot.entries().size() == 1) return new Cached(snapshot, excerpts(snapshot));

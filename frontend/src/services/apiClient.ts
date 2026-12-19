@@ -1,3 +1,5 @@
+import { startAiTiming, type AiEntry } from "./aiTiming.ts";
+
 export const getBaseUrl = () => {
   const envBase = import.meta.env?.VITE_API_BASE_URL as string | undefined;
   // 默认使用相对路径，配合 Vite dev proxy，在生产通过环境变量显式配置。
@@ -10,6 +12,7 @@ export type ApiFetchOptions = {
   body?: unknown;
   accessToken?: string | null;
   signal?: AbortSignal;
+  aiEntry?: Extract<AiEntry, "discussion" | "writing">;
 };
 
 export class ApiError extends Error {
@@ -70,45 +73,58 @@ export async function apiFetch<TResponse>(path: string, options: ApiFetchOptions
   }
 
   const url = baseUrl ? `${baseUrl}${path}` : path;
-  const response = await fetch(url, {
-    method,
-    headers: mergedHeaders,
-    body: isFormData ? (body as FormData) : body ? JSON.stringify(body) : undefined,
-    signal,
-    // 确保在代理或跨域场景下也能携带 Cookie（包括可能的 XSRF-TOKEN）
-    credentials: "include"
-  });
+  const timing = options.aiEntry ? startAiTiming(options.aiEntry) : undefined;
+  try {
+    const response = await fetch(url, {
+      method,
+      headers: mergedHeaders,
+      body: isFormData ? (body as FormData) : body ? JSON.stringify(body) : undefined,
+      signal,
+      // 确保在代理或跨域场景下也能携带 Cookie（包括可能的 XSRF-TOKEN）
+      credentials: "include"
+    });
 
-  if (!response.ok) {
-    // 统一按文本读取一次，避免重复读取导致“body stream already read”
-    let rawText = "";
-    try {
-      rawText = await response.text();
-    } catch {
-      rawText = "";
-    }
-    let errorData: unknown = rawText;
-    if (rawText) {
+    timing?.response(response);
+
+    if (!response.ok) {
+      // 统一按文本读取一次，避免重复读取导致“body stream already read”
+      let rawText = "";
       try {
-        errorData = JSON.parse(rawText);
+        rawText = await response.text();
       } catch {
-        // 保留原始文本
+        rawText = "";
       }
+      let errorData: unknown = rawText;
+      if (rawText) {
+        try {
+          errorData = JSON.parse(rawText);
+        } catch {
+          // 保留原始文本
+        }
+      }
+      const message = typeof errorData === "object" && errorData !== null && "message" in errorData
+        ? (errorData as { message: string }).message
+        : rawText || `请求失败：${response.status}`;
+      throw new ApiError(response.status, message, errorData);
     }
-    const message = typeof errorData === "object" && errorData !== null && "message" in errorData
-      ? (errorData as { message: string }).message
-      : rawText || `请求失败：${response.status}`;
-    throw new ApiError(response.status, message, errorData);
-  }
 
-  if (response.status === 204) {
-    return undefined as TResponse;
-  }
+    if (response.status === 204) {
+      timing?.finish("completed");
+      return undefined as TResponse;
+    }
 
-  const contentType = response.headers.get("content-type");
-  if (contentType?.includes("application/json")) {
-    return (await response.json()) as TResponse;
-  }
+    const contentType = response.headers.get("content-type");
+    if (contentType?.includes("application/json")) {
+      const value = await response.json();
+      timing?.finish("completed");
+      return value as TResponse;
+    }
 
-  return (await response.text()) as TResponse;
+    const value = await response.text();
+    timing?.finish("completed");
+    return value as TResponse;
+  } catch (error) {
+    timing?.finish(signal?.aborted ? "cancelled" : "failed");
+    throw error;
+  }
 }

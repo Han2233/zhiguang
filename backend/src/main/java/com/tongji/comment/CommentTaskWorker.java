@@ -1,6 +1,9 @@
 package com.tongji.comment;
 
+import com.tongji.llm.observe.AiObservations;
+import com.tongji.llm.observe.AiTrace;
 import com.tongji.llm.rag.PublicCommentAnswer;
+import org.springframework.beans.factory.annotation.Autowired;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -47,18 +50,28 @@ class CommentTaskWorker {
         });
     }
 
+    @Autowired(required = false)
+    private AiObservations observations;
+
     // Inference is outside the short claim / completion transactions.
     void run(CommentTasks.Job job) {
-        try {
-            var result = answer.answer(job.postId(), job.question(), job.trail());
-            tasks.succeed(job, result);
-        } catch (RuntimeException failure) {
-            log.warn("Comment task {} failed ({})", job.taskId(), failure.getClass().getSimpleName());
-            tasks.fail(job);
-            if (!pool.isShutdown()) {
-                pool.schedule(this::wake, 5, TimeUnit.SECONDS);
-                pool.schedule(this::wake, 16, TimeUnit.SECONDS);
+        AiTrace trace = observations == null ? AiTrace.current() :
+                observations.job(job.taskId(), job.generation(), job.readyAt());
+        try (var ignored = trace.bind()) {
+            try {
+                var result = answer.answer(job.postId(), job.question(), job.trail());
+                trace.run("publish", () -> tasks.succeed(job, result));
+            } catch (RuntimeException failure) {
+                trace.failed(failure);
+                log.warn("Comment task {} failed ({})", job.taskId(), failure.getClass().getSimpleName());
+                trace.run("record_failure", () -> tasks.fail(job));
+                if (!pool.isShutdown()) {
+                    pool.schedule(this::wake, 5, TimeUnit.SECONDS);
+                    pool.schedule(this::wake, 16, TimeUnit.SECONDS);
+                }
             }
+        } finally {
+            trace.finish();
         }
     }
 

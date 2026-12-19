@@ -10,13 +10,14 @@ type SearchAnswerRequest = { question: string } & (
 
 export async function askSearchAssistant(
   request: SearchAnswerRequest, accessToken: string, signal: AbortSignal,
-  onEvent: (event: SearchAnswerEvent) => void
+  onEvent: (event: SearchAnswerEvent) => void, onResponse?: (response: Response) => void
 ) {
   const response = await fetch(getBaseUrl() + "/api/v1/assistant/answers?streamText=true", {
     method: "POST", credentials: "omit", signal,
     headers: { "Accept": "text/event-stream", "Content-Type": "application/json", "Authorization": "Bearer " + accessToken },
     body: JSON.stringify(request)
   });
+  onResponse?.(response);
   if (!response.ok) {
     const error = await response.json().catch(() => null);
     throw searchAnswerError(response.status, error?.code);

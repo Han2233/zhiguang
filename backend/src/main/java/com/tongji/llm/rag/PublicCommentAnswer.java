@@ -1,5 +1,7 @@
 package com.tongji.llm.rag;
 
+import com.tongji.llm.observe.AiTrace;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -91,24 +93,27 @@ public class PublicCommentAnswer {
 
     public Result answer(long postId, String question, List<Turn> trail) {
         if (!enabled) throw new IllegalStateException("Public comment generation disabled");
-        return Mono.fromCallable(() -> articles(postId, question))
+        var trace = AiTrace.current();
+        return Mono.fromCallable(() -> trace.time("retrieval", () -> articles(postId, question)))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(scope -> {
                     if (scope.missingTitle()) {
+                        trace.outcome("refused", "insufficient");
                         return Mono.just(new Result("光看标题，我还没法确定该拿哪篇来比。",
                                 List.of(), scope.rows()));
                     }
                     return library.read(scope.rows()).flatMap(articles ->
                             Mono.fromCallable(() -> {
-                                library.verify(scope.rows());
-                                return EvidenceSpans.split(CommunityEvidence.forReply(articles, question, ReplyContext.hints(question, trail)));
+                                trace.run("verify", () -> library.verify(scope.rows()));
+                                return trace.time("retrieval", () -> EvidenceSpans.split(
+                                        CommunityEvidence.forReply(articles, question, ReplyContext.hints(question, trail))));
                             }).subscribeOn(Schedulers.boundedElastic()))
                             .flatMap(evidence -> generate(question, trail, evidence, scope.rows()));
                 }).flatMap(result -> Mono.fromCallable(() -> {
-                    library.verify(result.articles());
+                    trace.run("verify", () -> library.verify(result.articles()));
                     return result;
                 }).subscribeOn(Schedulers.boundedElastic()))
-                .block(TIMEOUT);
+                .contextWrite(trace::attach).block(TIMEOUT);
     }
 
     private record Scope(List<CommunitySource> rows, boolean missingTitle) {}
@@ -164,7 +169,8 @@ public class PublicCommentAnswer {
                 .collect(StringBuilder::new, (out, chunk) -> {
                     if (chunk.length() > MAX_JSON_LENGTH - out.length()) throw invalidAnswer();
                     out.append(chunk);
-                }).map(raw -> verifyAnswer(raw.toString(), evidence, rows, requireSources));
+                }).flatMap(raw -> Mono.deferContextual(ctx -> Mono.fromSupplier(() -> AiTrace.from(ctx)
+                        .time("verify", () -> verifyAnswer(raw.toString(), evidence, rows, requireSources)))));
     }
 
     Result verifyAnswer(String raw, CommunityEvidence evidence, List<CommunitySource> rows) {

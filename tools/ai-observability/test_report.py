@@ -1,0 +1,84 @@
+import csv
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from report import export
+
+
+def logged(**updates):
+    row = {
+        'v': 1,
+        'requestId': 'a' * 32,
+        'at': '2026-12-19T10:00:00.123456789Z',
+        'entry': 'reader',
+        'outcome': 'success',
+        'reason': 'none',
+        'totalMs': 900,
+        'firstTextMs': 140,
+        'firstVerifiedMs': 175,
+        'stagesMs': {'queue': 1, 'retrieval': 36, 'unlisted': 4},
+        'calls': [{
+            'seq': 1, 'phase': 'draft', 'route': 'default', 'result': 'success',
+            'input': 50, 'cached': 18, 'output': 80, 'costCny': 0.00035236,
+        }],
+        'question': 'A field that must never be exported',
+    }
+    row.update(updates)
+    return 'server INFO AI_OBS ' + json.dumps(row)
+
+
+class ReportTest(unittest.TestCase):
+    def run_export(self, logs):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            counts = export(logs, target)
+            rows = []
+            for name in ('requests', 'calls', 'summary'):
+                with (target / f'{name}.csv').open(newline='') as stream:
+                    rows.append(list(csv.DictReader(stream)))
+            return counts, *rows
+
+    def test_unknown_usage_and_cost_remain_empty(self):
+        known = json.loads(logged().split('AI_OBS ', 1)[1])['calls'][0]
+        missing = {'seq': 2, 'phase': 'review', 'result': 'cancelled', 'costCny': None, 'input': None}
+        counts, requests, calls, summary = self.run_export([logged(calls=[known, missing])])
+        self.assertEqual(counts, (1, 0, 0))
+        self.assertEqual(requests[0]['knownPartialCostCny'], '0.00035236')
+        self.assertEqual(requests[0]['costCny'], '')
+        self.assertEqual(calls[1]['input'], '')
+        self.assertEqual(calls[1]['costCny'], '')
+        self.assertEqual(summary[0]['requestsMissingCost'], '1')
+        self.assertEqual(summary[0]['callsMissingUsage'], '1')
+        self.assertNotIn('question', requests[0])
+        self.assertNotIn('unlistedMs', requests[0])
+
+    def test_duplicate_malformed_and_untrusted_cells(self):
+        unsafe = logged(entry='=CMD()', reason='private question text', at='=TODAY()')
+        counts, requests, calls, summary = self.run_export(
+            [unsafe, unsafe, 'noise AI_OBS {', 'ordinary line']
+        )
+        self.assertEqual(counts, (1, 1, 1))
+        self.assertEqual(requests[0]['entry'], 'unknown')
+        self.assertEqual(requests[0]['reason'], 'unknown')
+        self.assertEqual(requests[0]['at'], '')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(summary[0]['requests'], '1')
+
+    def test_summary_nearest_rank_and_no_model_call(self):
+        counts, requests, _, summary = self.run_export([
+            logged(),
+            logged(requestId='b' * 32, outcome='busy', reason='queue_full',
+                   calls=[], totalMs=100, firstTextMs=None, firstVerifiedMs=None),
+        ])
+        self.assertEqual(counts, (2, 0, 0))
+        self.assertEqual(requests[1]['costCny'], '0')
+        self.assertEqual(summary[0]['totalMsP50'], '100')
+        self.assertEqual(summary[0]['totalMsP95'], '900')
+        self.assertEqual(summary[0]['firstTextMsP50'], '140')
+        self.assertEqual(summary[0]['busy'], '1')
+
+
+if __name__ == '__main__':
+    unittest.main()

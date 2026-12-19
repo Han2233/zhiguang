@@ -1,3 +1,4 @@
+import { startAiTiming } from "@/services/aiTiming";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
@@ -271,6 +272,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
+    const timing = startAiTiming("search");
     let turn: SearchTurn = { id: (turns.at(-1)?.id ?? 0) + 1, question, sources: [], claims: [] };
     let pendingText = "";
     followLatest.current = true;
@@ -299,8 +301,9 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
       const payload = batch ? { question, overviewPostIds: batch.ids } : contextId ? { question, contextId } : {
         question, ...(selected.length ? { postIds: selected.map(post => post.id) } : {})
       };
-      await displayAnswer<SearchAnswerEvent>(signal, emit => askSearchAssistant(payload, accessToken, signal, emit), event => {
+      await displayAnswer<SearchAnswerEvent>(signal, emit => askSearchAssistant(payload, accessToken, signal, emit, timing.response), event => {
         if (signal.aborted) return;
+        timing.event(event);
         switch (event.type) {
           case "progress":
             setStatus(event.text);
@@ -341,7 +344,9 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
         setTurns(previous => [...previous, turn]);
         setStatus("");
       }
+      timing.finish(signal.aborted ? "cancelled" : "completed");
     } catch (error) {
+      timing.finish(signal.aborted ? "cancelled" : "failed");
       if (signal.aborted) return;
       controller.abort();
       const failure = error instanceof SearchAnswerError ? error : new SearchAnswerError("连接中断，请重新提问。");

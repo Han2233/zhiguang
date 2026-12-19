@@ -1,5 +1,6 @@
 package com.tongji.llm.rag;
 
+import com.tongji.llm.observe.AiTrace;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tongji.comment.PrivateCommentSource;
@@ -143,15 +144,22 @@ public class RagQueryService {
                 || topK < 1 || topK > 8) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请检查问题和请求范围");
         }
-        return Flux.deferContextual(context -> {
+        var trace = AiTrace.current();
+        if (focus instanceof ReadingFocus.Selection) trace.entry("selection");
+        if (focus instanceof ReadingFocus.Comment) trace.entry("private_comment");
+        Flux<ReadingEvent> result = Flux.deferContextual(context -> {
+            if (!enabled) trace.outcome("error", "disabled");
             if (!enabled) return Flux.just(ReadingEvent.message("error", "伴读暂时关闭，仍可阅读原文。"));
             return admission.run(context.getOrDefault(READER_OWNER, null), () -> Flux.just(ReadingEvent.message("progress", "正在核对原文…"))
-                    .concatWith(Flux.defer(() -> prepare(id, question.strip(), pageSha, topK, budget, streamText, history.relevant(question), focus))
+                    .concatWith(Flux.defer(() -> prepare(id, question.strip(), pageSha, topK, budget, streamText, history.relevant(question), focus, trace))
                             .subscribeOn(Schedulers.boundedElastic()))
                     .concatWithValues(ReadingEvent.message("done", null))
                     .timeout(Duration.ofSeconds(40))
                     .onErrorResume(failure -> {
+                        trace.failed(failure);
+                        if (failure instanceof SourceChanged) trace.outcome("error", "source_changed");
                         if (failure instanceof FocusUnavailable unavailable) {
+                            trace.outcome("error", "focus_unavailable");
                             return Flux.just(ReadingEvent.message("error", unavailable.getMessage()));
                         }
                         boolean changed = failure instanceof SourceChanged;
@@ -160,14 +168,16 @@ public class RagQueryService {
                                 ? "原文已更新或暂不可读，请刷新后重试。" : "暂时无法生成回答，请稍后重试。"));
                     }));
         });
+        return trace.stream(result, event -> trace.event(event.type(), event.text()));
     }
 
     private Flux<ReadingEvent> prepare(long id, String question, String pageSha, int topK, Budget budget,
-                                       boolean streamText, DialogueMemory history, ReadingFocus focus) {
-        KnowPostSource source = current(id);
+                                       boolean streamText, DialogueMemory history, ReadingFocus focus, AiTrace trace) {
+        KnowPostSource source = trace.time("retrieval", () -> current(id));
         String sha = source.contentSha256();
         if (sha == null || !sha.matches("[a-fA-F0-9]{64}")) throw new SourceChanged();
-        String markdown = reader.read(source.contentUrl(), sha);
+        String markdown = trace.time("read", () -> reader.read(source.contentUrl(), sha));
+        long retrievalStart = System.nanoTime();
         if (pageSha != null && !pageSha.equalsIgnoreCase(
                 ArticleBodyReader.sha256(markdown.getBytes(StandardCharsets.UTF_8)))) throw new SourceChanged();
         String body = ReadingPassage.normalize(markdown);
@@ -206,6 +216,7 @@ public class RagQueryService {
                 supplied = ReadingRetrieval.facts(body, query, searchContexts(source, body, query, topK), topK);
             }
         }
+        trace.elapsed("retrieval", retrievalStart);
         if (supplied.isEmpty() && !independent && comment == null) {
             return Flux.just(ReadingEvent.message("insufficient", "我还没找到对应的段落。可以选中那句话再问我。"));
         }
@@ -225,12 +236,12 @@ public class RagQueryService {
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Failed to encode passages", ex);
         }
-        Runnable verify = () -> {
+        Runnable verify = () -> trace.run("verify", () -> {
             checkCurrent(source);
             if (focus instanceof ReadingFocus.Comment target && !comment.equals(currentComment(id, target.id()))) {
                 throw commentUnavailable();
             }
-        };
+        });
         verify.run();
         boolean requireSources = overview || AssistantDialogue.needsSource(question);
         String system = summary == null
@@ -334,7 +345,7 @@ public class RagQueryService {
                     // Review shares its output allowance with reasoning. Keep the three-claim and timeout limits.
                     var tokens = chatClient.prompt().system(REVIEW_READING + history.instructions(false)).user(payload)
                             .options(DeepSeekChatOptions.builder().model(model).temperature(0.0).maxTokens(LONG_QA_TOKENS).build())
-                            .stream().content();
+                            .stream().content().contextWrite(AiTrace::review);
                     return new ReadingClaims(json, passages).decode(ClaimLines.modelFrames(tokens, streamText), streamText);
                 });
     }

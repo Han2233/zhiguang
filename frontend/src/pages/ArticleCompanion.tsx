@@ -1,3 +1,4 @@
+import { startAiTiming } from "@/services/aiTiming";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from "react";
 import { CreateIcon } from "@/components/icons/Icon";
 import { ApiError, getBaseUrl } from "@/services/apiClient";
@@ -270,6 +271,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
     const run = new AbortController();
     controller.current = run;
     const { signal } = run;
+    const timing = startAiTiming(target?.kind === "comment" ? "private_comment" : target ? "selection" : "reader");
     forgetSource();
     setCited(null);
     if (fromComposer) setDraft("");
@@ -290,6 +292,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
         headers: { "Accept": "text/event-stream, application/json", "Content-Type": "application/json" },
         body: JSON.stringify({ question, contentSha256, focus: focusReference(target), ...(previousQuestions.length ? { previousQuestions, previousAnswers } : {}) })
       });
+      timing.response(response);
       if (!response.ok) {
         const data = await response.json().catch(() => null);
         throw answerError(response.status, data?.message);
@@ -300,6 +303,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
       const stream = response.body;
       await displayAnswer<ArticleAnswerEvent>(signal, emit => readArticleAnswer(stream, source, emit), event => {
         if (signal.aborted) return;
+        timing.event(event);
         if (event.type === "claim") {
           const claim = withPreview(event);
           setAnswer(previous => previous?.id === turnId
@@ -318,7 +322,9 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
           }
         });
       });
+      timing.finish(signal.aborted ? "cancelled" : "completed");
     } catch (error) {
+      timing.finish(signal.aborted ? "cancelled" : "failed");
       if (signal.aborted) return;
       run.abort();
       forgetSource();

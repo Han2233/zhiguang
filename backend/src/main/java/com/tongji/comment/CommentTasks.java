@@ -1,5 +1,7 @@
 package com.tongji.comment;
 
+import com.tongji.llm.observe.AiTrace;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tongji.knowpost.model.CommunitySource;
@@ -73,9 +75,14 @@ public class CommentTasks {
     private final ApplicationEventPublisher events;
 
     public record Job(long taskId, long generation, int attempt, long postId, long triggerId, long rootId,
-                      String question, String parent, String root, List<ReplyTrail.Turn> trail) {
+                      String question, String parent, String root, List<ReplyTrail.Turn> trail, long readyAt) {
         public Job {
             trail = List.copyOf(trail);
+        }
+
+        public Job(long taskId, long generation, int attempt, long postId, long triggerId, long rootId,
+                   String question, String parent, String root, List<ReplyTrail.Turn> trail) {
+            this(taskId, generation, attempt, postId, triggerId, rootId, question, parent, root, trail, 0);
         }
 
         public Job(long taskId, long generation, int attempt, long postId, long triggerId, long rootId,
@@ -159,6 +166,7 @@ public class CommentTasks {
         long id = eligible.getFirst();
         List<Job> inputs = jdbc.query("""
                 SELECT t.generation, t.attempts, t.post_id, t.trigger_id, q.body AS question,
+                       CASE WHEN t.state = 'running' THEN t.lease_until_ms ELSE t.ready_at_ms END AS ready_at_ms,
                        CASE WHEN replied.assistant_task_id IS NULL THEN replied.body END AS parent_text,
                        CASE WHEN t.root_id <> t.trigger_id AND t.root_id <> COALESCE(q.parent_id, 0)
                             THEN original.body END AS root_text,
@@ -174,7 +182,7 @@ public class CommentTasks {
                 """.formatted(ReplyTrail.FIELDS, ReplyTrail.JOINS, LIVE_INPUT), (rs, n) -> new Job(id, rs.getLong("generation") + 1,
                 rs.getInt("attempts") + 1, rs.getLong("post_id"), rs.getLong("trigger_id"),
                 rs.getLong("root_id"), rs.getString("question"), rs.getString("parent_text"),
-                rs.getString("root_text"), ReplyTrail.map(rs)), id);
+                rs.getString("root_text"), ReplyTrail.map(rs), rs.getLong("ready_at_ms")), id);
         if (inputs.isEmpty()) {
             terminal(id, "cancelled");
             return null;
@@ -211,8 +219,13 @@ public class CommentTasks {
         for (CommunitySource source : material.values()) {
             if (!sameVersion(source)) current = false;
         }
-        if (!ownsLease(job)) return;
+        var trace = AiTrace.current();
+        if (!ownsLease(job)) {
+            trace.outcome("cancelled", "lease_lost");
+            return;
+        }
         if (!current || !enabled(job.postId()) || !liveInput(job.taskId())) {
+            trace.outcome("cancelled", "source_changed");
             terminal(job.taskId(), "cancelled");
             return;
         }

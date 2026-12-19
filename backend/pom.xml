@@ -64,6 +64,12 @@
     </dependencyManagement>
 
     <dependencies>
+        <!-- Observe the synchronous DeepSeek client's actual HTTP attempts inside retries. -->
+        <dependency>
+            <groupId>org.apache.httpcomponents.client5</groupId>
+            <artifactId>httpclient5</artifactId>
+        </dependency>
+
         <!-- Elasticsearch 官方 Java API Client（类型安全的 ES 调用） -->
         <dependency>
             <groupId>co.elastic.clients</groupId>

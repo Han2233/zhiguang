@@ -83,7 +83,8 @@ export const knowpostService = {
     apiFetch<{ description: string }>(`${KNOWPOST_PREFIX}/description/suggest`, {
       method: "POST",
       body: { content },
-      accessToken
+      accessToken,
+      aiEntry: "writing"
     })
   ,
 

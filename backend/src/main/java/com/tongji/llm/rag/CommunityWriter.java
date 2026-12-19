@@ -1,5 +1,6 @@
 package com.tongji.llm.rag;
 
+import com.tongji.llm.observe.AiTrace;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -7,6 +8,7 @@ import com.tongji.llm.rag.CommunityAnswer.Claim;
 import com.tongji.llm.rag.CommunityAnswer.Notice;
 import com.tongji.llm.rag.CommunityAnswer.Source;
 import lombok.RequiredArgsConstructor;
+import com.tongji.llm.observe.ObservedModel;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.deepseek.DeepSeekChatOptions;
 import org.springframework.ai.deepseek.DeepSeekChatModel;
@@ -46,7 +48,7 @@ class CommunityWriter {
         if (!fast || key.isBlank()) return;
         var chat = DeepSeekChatModel.builder().deepSeekApi(OverviewModel.api(url, key))
                 .retryTemplate(RetryTemplate.builder().maxAttempts(1).build()).build();
-        overviewClient = ChatClient.builder(chat).build();
+        overviewClient = ObservedModel.client(chat, "quick");
     }
 
     private static final String OVERVIEW = """
@@ -155,7 +157,7 @@ class CommunityWriter {
         }
         var tokens = generator.prompt().system(CHECK + previous.instructions(false)).user(request)
                 .options(DeepSeekChatOptions.builder().model(model).temperature(0.0).maxTokens(1024).build())
-                .stream().content();
+                .stream().content().contextWrite(AiTrace::review);
         return decode(ClaimLines.modelFrames(tokens, streamText), subset, streamText, false, true);
     }
 

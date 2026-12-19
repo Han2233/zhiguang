@@ -1,5 +1,8 @@
 package com.tongji.llm.rag;
 
+import com.tongji.llm.observe.AiTrace;
+import com.tongji.llm.observe.ObservedModel;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -104,7 +107,7 @@ public class DiscussionWriter {
         if (!fast || key.isBlank()) return;
         var chat = DeepSeekChatModel.builder().deepSeekApi(OverviewModel.api(url, key))
                 .retryTemplate(RetryTemplate.builder().maxAttempts(1).build()).build();
-        discussionClient = ChatClient.builder(chat).build();
+        discussionClient = ObservedModel.client(chat, "quick");
     }
 
     @Value("${zhiguang.qa.model:deepseek-flash}")
@@ -162,19 +165,24 @@ public class DiscussionWriter {
             }
             remaining -= entry.body().length();
         }
+        var trace = AiTrace.current();
         try {
             var refs = new ArrayList<Source>();
-            String payload = json.writeValueAsString(Map.of("comments", fragments(entries, refs)));
+            String payload = json.writeValueAsString(Map.of("comments", trace.time("retrieval", () -> fragments(entries, refs))));
             var generator = discussionClient == null ? client : discussionClient;
             // Full small threads and near-identical discussions have few independent points.
             boolean compact = entries.size() <= 12 || entries.stream().allMatch(e -> e.signal() == null);
             long deadlineNanos = System.nanoTime() + TIMEOUT.toNanos();
-            return Mono.defer(() -> generate(generator, compact ? COMPACT : SYSTEM + CHECK_EVIDENCE, payload, 1536))
-                    .map(raw -> verify(raw, byId, refs))
+            List<Point> points = Mono.defer(() -> generate(generator, compact ? COMPACT : SYSTEM + CHECK_EVIDENCE, payload, 1536))
+                    .map(raw -> trace.time("verify", () -> verify(raw, byId, refs)))
                     .timeout(TIMEOUT)
-                    .flatMap(points -> reviewTimes(generator, points, deadlineNanos))
+                    .flatMap(verified -> reviewTimes(generator, verified, deadlineNanos))
+                    .contextWrite(trace::attach)
                     .blockOptional().orElseGet(List::of);
+            if (points.isEmpty()) trace.outcome("fallback", "invalid_answer");
+            return points;
         } catch (JsonProcessingException | RuntimeException unavailable) {
+            trace.fallback(unavailable);
             return List.of();
         }
     }
@@ -207,7 +215,7 @@ public class DiscussionWriter {
         int insertion = first;
         return Mono.fromCallable(() -> json.writeValueAsString(Map.of(
                         "original", target.text(), "evidence", target.sources().stream().map(Source::quote).toList())))
-                .flatMap(payload -> generate(generator, CLOCK_REVIEW, payload, 768))
+                .flatMap(payload -> generate(generator, CLOCK_REVIEW, payload, 768).contextWrite(AiTrace::review))
                 .map(raw -> {
                     var text = reviewedText(raw);
                     if (validText(text, 160)) {
