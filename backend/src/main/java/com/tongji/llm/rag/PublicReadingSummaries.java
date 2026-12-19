@@ -52,14 +52,14 @@ final class PublicReadingSummaries {
                 // The generator checks the source one last time before onComplete.
                 return Flux.defer(generate).doOnNext(digest::add)
                         .doOnComplete(() -> {
-                            var result = digest.finish(trace);
+                            var result = digest.finish();
                             // Only cancellation elects a replacement. A bad generation must not
                             // turn every joined reader into a separate model retry.
-                            publish(key, flight, result, result == null
+                            publish(key, flight, result, digest.persistable() && trace.reusable(), result == null
                                     ? new IllegalStateException("No verifiable citation") : null);
                         })
-                        .doOnError(error -> publish(key, flight, null, error))
-                        .doOnCancel(() -> publish(key, flight, null, null));
+                        .doOnError(error -> publish(key, flight, null, false, error))
+                        .doOnCancel(() -> publish(key, flight, null, false, null));
             }
             trace.cache("summary_join");
             long start = System.nanoTime();
@@ -76,10 +76,11 @@ final class PublicReadingSummaries {
         });
     }
 
-    private void publish(Key key, Sinks.One<List<ReadingEvent>> flight, List<ReadingEvent> events, Throwable error) {
+    private void publish(Key key, Sinks.One<List<ReadingEvent>> flight,
+                         List<ReadingEvent> events, boolean persist, Throwable error) {
         synchronized (running) {
             if (!running.remove(key, flight)) return;
-            if (events != null) completed.put(key, events);
+            if (persist && events != null) completed.put(key, events);
         }
         if (events != null) flight.tryEmitValue(events);
         else if (error != null) flight.tryEmitError(error);
@@ -97,17 +98,26 @@ final class PublicReadingSummaries {
     private static final class Digest {
         private final List<ReadingEvent> claims = new ArrayList<>(3);
         private boolean valid = true;
+        private boolean discarded;
 
         void add(ReadingEvent event) {
             if ("delta".equals(event.type()) || "progress".equals(event.type())) return;
+            if ("discard".equals(event.type())) {
+                discarded = true;
+                return;
+            }
             if ("claim".equals(event.type()) && claims.size() < 3 && event.line() != null && event.endLine() != null
                     && event.quote() != null && !event.quote().isBlank() && event.text() != null && !event.text().isBlank()) {
                 claims.add(event);
             } else valid = false;
         }
 
-        List<ReadingEvent> finish(AiTrace trace) {
-            return valid && !claims.isEmpty() && trace.reusable() ? List.copyOf(claims) : null;
+        // A draft can hit the output limit yet the review can still return verified claims.
+        // Deliver exactly those same final claims to current readers, without retaining a partial digest.
+        List<ReadingEvent> finish() {
+            return valid && !claims.isEmpty() ? List.copyOf(claims) : null;
         }
+
+        boolean persistable() { return valid && !discarded; }
     }
 }

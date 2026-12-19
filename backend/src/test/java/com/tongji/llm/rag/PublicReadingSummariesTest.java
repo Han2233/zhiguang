@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 class PublicReadingSummariesTest {
     private static final String SHORT = "这篇文章的要点是什么？";
@@ -74,6 +75,24 @@ class PublicReadingSummariesTest {
         assertEquals(CLAIM, read(Flux.just(CLAIM), () -> {}).blockLast());
         assertEquals(CLAIM, read(Flux.empty(), () -> {}).blockLast());
         assertEquals(7, calls.get());
+    }
+
+    @Test
+    void truncatedDraftWithValidReviewDeliversClaimsToAllCurrentReadersButIsNeverStored() {
+        var ownerTrace = mock(AiTrace.class);
+        when(ownerTrace.reusable()).thenReturn(false);
+        var work = Sinks.many().unicast().<ReadingEvent>onBackpressureBuffer();
+        var owner = cache.read(key, ownerTrace, () -> {}, work::asFlux).collectList().toFuture();
+        var waiting = IntStream.range(0, 5).mapToObj(i ->
+                read(Flux.error(new AssertionError()), () -> {}).collectList().toFuture()).toList();
+        work.tryEmitNext(ReadingEvent.message("delta", "unfinished")).orThrow();
+        work.tryEmitNext(CLAIM).orThrow();
+        work.tryEmitComplete().orThrow();
+        assertEquals(CLAIM, owner.join().getLast());
+        for (var result : waiting) assertEquals(List.of(CLAIM), result.orTimeout(4, TimeUnit.SECONDS).join());
+        assertEquals(0, calls.get());
+        read(Flux.just(CLAIM), () -> {}).blockLast();
+        assertEquals(1, calls.get());
     }
 
     @Test
