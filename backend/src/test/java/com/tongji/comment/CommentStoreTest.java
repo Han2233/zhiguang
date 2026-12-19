@@ -315,6 +315,18 @@ class CommentStoreTest {
     }
 
     @Test
+    void sweepsSkipIdleQueuesAndClaimStillOwnsTheLease() {
+        assertFalse(tasks.hasReadyJob());
+        store.create(POST, 1L, new Write("请解释文章", null, key(), true));
+        assertTrue(tasks.hasReadyJob());
+        var first = tasks.claim();
+        assertFalse(tasks.hasReadyJob());
+        jdbc.update("UPDATE knowpost_comment_task SET lease_until_ms = 1 WHERE id = ?", first.taskId());
+        assertTrue(tasks.hasReadyJob());
+        assertTrue(tasks.claim().generation() > first.generation());
+    }
+
+    @Test
     void reclaimedLeaseRejectsOldCompletionAndRechecksVersionsBeforePublication() {
         Comment root = store.create(POST, 1L, new Write("请解释文章", null, key(), true));
         var first = tasks.claim();

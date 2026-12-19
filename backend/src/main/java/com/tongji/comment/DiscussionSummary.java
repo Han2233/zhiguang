@@ -1,5 +1,6 @@
 package com.tongji.comment;
 
+import com.tongji.llm.dispatch.AiDispatch;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.tongji.comment.DiscussionStore.Snapshot;
@@ -21,6 +22,8 @@ import java.util.concurrent.Semaphore;
 @Service
 @RequiredArgsConstructor
 class DiscussionSummary {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiDispatch dispatch;
     private final DiscussionStore store;
     private final DiscussionWriter writer;
     private final Semaphore slots = new Semaphore(2);
@@ -32,6 +35,15 @@ class DiscussionSummary {
     record Result(long total, int sampled, String generatedAt, String mode, List<Point> points) {}
 
     Result summarize(long postId) {
+        if (dispatch == null) return load(postId);
+        try {
+            return dispatch.blocking(AiDispatch.Lane.DISCUSSION, AiDispatch.account(), () -> load(postId));
+        } catch (AiDispatch.Busy busy) {
+            throw new CommentStore.Problem(HttpStatus.TOO_MANY_REQUESTS, busy.getMessage());
+        }
+    }
+
+    private Result load(long postId) {
         // Check visibility even on cache hits. Only a miss scans the whole candidate pool.
         var trace = AiTrace.current();
         Version version = trace.time("retrieval", () -> store.version(postId));
@@ -54,7 +66,7 @@ class DiscussionSummary {
     }
 
     private Cached generate(Version version) {
-        if (!slots.tryAcquire()) {
+        if (dispatch == null && !slots.tryAcquire()) {
             AiTrace.current().outcome("busy", "capacity");
             throw new CommentStore.Problem(HttpStatus.TOO_MANY_REQUESTS, "知光有点忙，请稍后再试。");
         }
@@ -66,7 +78,7 @@ class DiscussionSummary {
             List<Point> points = writer.summarize(snapshot.entries());
             return new Cached(snapshot, points.isEmpty() ? excerpts(snapshot) : result(snapshot, "summary", points));
         } finally {
-            slots.release();
+            if (dispatch == null) slots.release();
         }
     }
 

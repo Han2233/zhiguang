@@ -1,5 +1,6 @@
 package com.tongji.llm.rag;
 
+import com.tongji.llm.dispatch.AiDispatch;
 import com.tongji.llm.observe.AiTrace;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -113,7 +114,7 @@ public class PublicCommentAnswer {
                     trace.run("verify", () -> library.verify(result.articles()));
                     return result;
                 }).subscribeOn(Schedulers.boundedElastic()))
-                .contextWrite(trace::attach).block(TIMEOUT);
+                .contextWrite(trace::attach).contextWrite(AiDispatch::attach).block(TIMEOUT);
     }
 
     private record Scope(List<CommunitySource> rows, boolean missingTitle) {}

@@ -1,5 +1,6 @@
 package com.tongji.llm.observe;
 
+import com.tongji.llm.dispatch.AiDispatch;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -20,7 +21,7 @@ public record ObservedModel(ChatModel delegate, String route) implements ChatMod
     @Override public ChatOptions getDefaultOptions() { return delegate.getDefaultOptions(); }
 
     @Override public Flux<ChatResponse> stream(Prompt prompt) {
-        return Flux.deferContextual(ctx -> {
+        return Flux.deferContextual(ctx -> AiDispatch.model(ctx, () -> {
             var trace = AiTrace.from(ctx);
             if (!trace.enabled()) return delegate.stream(prompt);
             // DeepSeek 1.0.3 sends once per stream subscription. ModelStream's retry subscribes afresh.
@@ -30,7 +31,7 @@ public record ObservedModel(ChatModel delegate, String route) implements ChatMod
                     .doOnError(error -> call.end(AiTrace.cause(error)))
                     .doOnComplete(() -> call.end("success"))
                     .doOnCancel(() -> call.end("cancelled"));
-        });
+        }));
     }
 
     private String model(Prompt prompt) {
@@ -69,6 +70,10 @@ public record ObservedModel(ChatModel delegate, String route) implements ChatMod
     }
 
     @Override public ChatResponse call(Prompt prompt) {
+        return AiDispatch.modelCall(() -> observedCall(prompt));
+    }
+
+    private ChatResponse observedCall(Prompt prompt) {
         var trace = AiTrace.current();
         if (!trace.enabled()) return delegate.call(prompt);
         Sync previous = SYNC.get();

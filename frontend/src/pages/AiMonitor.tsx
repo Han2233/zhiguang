@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Select from "@/components/common/Select";
 import { ChevronIcon, RefreshIcon } from "@/components/icons/Icon";
 import { canMonitor, duration, formatCost, totalUsage, watchMonitor } from "@/services/aiMonitor";
-import type { MonitorRow, Snapshot } from "@/services/aiMonitor";
+import type { DispatchSnapshot, MonitorRow, Snapshot } from "@/services/aiMonitor";
 import styles from "./AiMonitor.module.css";
 
 const ranges = [
@@ -15,7 +15,7 @@ const entries: Record<string, string> = {
   overview: "多文总结", discussion: "评论总结", public_comment: "公开回复", legacy: "旧版伴读", writing: "创作摘要"
 };
 const stages: Record<string, string> = {
-  queue: "排队", retrieval: "检索", read: "读原文", evidence: "选取依据",
+  queue: "排队", dispatch_queue: "调度排队", model_queue: "模型排队", retrieval: "检索", read: "读原文", evidence: "选取依据",
   verify: "核验", publish: "发布", record_failure: "失败登记"
 };
 const labels: Record<string, string> = {
@@ -24,7 +24,9 @@ const labels: Record<string, string> = {
   rate_limit: "触发限流", timeout: "请求超时", output_limit: "达到输出上限", connection: "连接中断",
   auth: "认证失败", invalid_request: "请求参数有误", processing: "处理失败", filtered: "内容过滤",
   invalid_answer: "答案未通过核验", source_changed: "来源已更新或不可读", focus_unavailable: "引用已失效",
-  admission: "并发已满或有重复请求", queue_timeout: "排队超时", downstream: "接收端已取消",
+  admission: "并发已满或有重复请求", account_busy: "账号并发已满", guest_busy: "访客并发已满",
+  queue_full: "队列已满", queue_timeout: "排队超时", model_queue_timeout: "模型排队超时",
+  global_limit: "达到全站限额", downstream: "接收端已取消",
   upstream_5xx: "上游服务异常", insufficient: "依据不足", length: "输出截断", context_expired: "上下文已过期"
 };
 
@@ -145,6 +147,37 @@ function Metrics({ data }: { data: Snapshot }) {
   );
 }
 
+function DispatchStatus({ dispatch }: { dispatch: DispatchSnapshot }) {
+  const loads = [
+    { label: "处理中", used: dispatch.running, limit: dispatch.capacity },
+    { label: "排队", used: dispatch.waiting, limit: dispatch.queueCapacity },
+    { label: "模型调用", used: dispatch.models, limit: dispatch.modelCapacity }
+  ];
+
+  return (
+    <details aria-label="调度概况" className={styles.dispatch}>
+      <summary className={styles.dispatchSummary}>
+        {loads.map(({ label, used, limit }) => (
+          <span className={styles.dispatchLoad} key={label}>
+            <span className={styles.dispatchLabel}>{label} <b>{count(used)}/{count(limit)}</b></span>
+            <span className={styles.dispatchTrack} aria-hidden="true">
+              <span style={{ width: Math.min(100, limit > 0 ? used * 100 / limit : 0) + "%" }} />
+            </span>
+          </span>
+        ))}
+        <ChevronIcon width={14} height={14} aria-hidden />
+      </summary>
+      <div className={styles.dispatchDetail}>
+        <span>模型排队 <b>{count(dispatch.modelWaiting)}</b></span>
+        <span>启动以来</span>
+        <span>拒绝 <b>{count(dispatch.rejected)}</b></span>
+        <span>超时 <b>{count(dispatch.timedOut)}</b></span>
+        <span>限流 <b>{count(dispatch.throttled)}</b></span>
+      </div>
+    </details>
+  );
+}
+
 export default function AiMonitor({ token, onDenied }: { token: string; onDenied: () => void }) {
   const [minutes, setMinutes] = useState(60);
   const [data, setData] = useState<Snapshot>();
@@ -169,7 +202,7 @@ export default function AiMonitor({ token, onDenied }: { token: string; onDenied
         <div className={styles.live} data-error={failed}>
           <span>{failed ? "连接中断" : data ? "实时" : "连接中"}</span>
           {data && !failed && <time>{time(data.asOf)}</time>}
-          {!!data?.active && !failed && <b>{data.active} 进行中</b>}
+          {!!data?.active && !data.dispatch && !failed && <b>{data.active} 进行中</b>}
         </div>
         <div className={styles.controls}>
           <Select label="时间范围" value={String(minutes)} options={ranges}
@@ -180,6 +213,7 @@ export default function AiMonitor({ token, onDenied }: { token: string; onDenied
         </div>
       </div>
       {failed && <p className={styles.alert} role="alert">更新失败，正在重试…</p>}
+      {data?.dispatch && !failed && <DispatchStatus dispatch={data.dispatch} />}
       {data && <Metrics data={data} />}
     </section>
   );

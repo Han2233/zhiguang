@@ -10,10 +10,16 @@ export type MonitorRow = {
   totalMs: number; firstTextMs?: number | null; firstVerifiedMs?: number | null;
   stagesMs: Record<string, number>; calls: MonitorCall[];
 };
+export type DispatchSnapshot = {
+  running: number; capacity: number; waiting: number; queueCapacity: number;
+  models: number; modelCapacity: number; modelWaiting: number;
+  rejected: number; timedOut: number; throttled: number;
+};
 export type Snapshot = {
   asOf: number; active: number; requests: number; truncated: boolean; errors: number;
   calls: number; tokens: number; missingUsage: number; costCny: number; missingCost: number;
   firstTextP50?: number | null; totalP95?: number | null; recent: MonitorRow[];
+  dispatch?: DispatchSnapshot | null;
 };
 
 const path = "/api/v1/ai-monitor";

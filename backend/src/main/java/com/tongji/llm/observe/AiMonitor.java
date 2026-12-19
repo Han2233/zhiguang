@@ -1,5 +1,6 @@
 package com.tongji.llm.observe;
 
+import com.tongji.llm.dispatch.AiDispatch;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -13,6 +14,8 @@ import java.util.Map;
 /** Single instance. Keep only numeric observations and application-defined codes. */
 @Component
 final class AiMonitor {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiDispatch dispatch;
     static final int CAPACITY = 2_000;
     private static final long DAY = 86_400_000L;
     private final ArrayDeque<Row> history = new ArrayDeque<>();
@@ -24,7 +27,14 @@ final class AiMonitor {
                List<AiTrace.Call> calls) {}
     record Snapshot(long asOf, boolean truncated, int active, int requests, int errors,
                     Long firstTextP50, Long totalP95, int calls, long tokens, int missingUsage,
-                    BigDecimal costCny, int missingCost, List<Row> recent) {}
+                    BigDecimal costCny, int missingCost, List<Row> recent, AiDispatch.Snapshot dispatch) {
+        Snapshot(long asOf, boolean truncated, int active, int requests, int errors,
+                 Long firstTextP50, Long totalP95, int calls, long tokens, int missingUsage,
+                 BigDecimal costCny, int missingCost, List<Row> recent) {
+            this(asOf, truncated, active, requests, errors, firstTextP50, totalP95, calls, tokens,
+                    missingUsage, costCny, missingCost, recent, null);
+        }
+    }
 
     synchronized void started() { active++; }
 
@@ -75,7 +85,7 @@ final class AiMonitor {
             }
         }
         return new Snapshot(now, truncated, running, count, errors, percentile(first, textCount, 0.50),
-                percentile(total, count, 0.95), calls, tokens, missingUsage, cost, missingCost, recent);
+                percentile(total, count, 0.95), calls, tokens, missingUsage, cost, missingCost, recent, dispatch == null ? null : dispatch.snapshot());
     }
 
     private static Long percentile(long[] values, int count, double p) {

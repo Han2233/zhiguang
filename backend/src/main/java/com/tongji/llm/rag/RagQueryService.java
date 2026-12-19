@@ -1,5 +1,6 @@
 package com.tongji.llm.rag;
 
+import com.tongji.llm.dispatch.AiDispatch;
 import com.tongji.llm.observe.AiTrace;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -36,6 +37,8 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class RagQueryService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiDispatch dispatch;
     private static final Logger log = LoggerFactory.getLogger(RagQueryService.class);
     private static final String LONG_OVERVIEW = """
             你是知光伴读，帮朋友快速读懂长文。输入是 JSON。question 是这次的阅读需求，previousQuestions 仅用于理解追问。
@@ -150,12 +153,14 @@ public class RagQueryService {
         Flux<ReadingEvent> result = Flux.deferContextual(context -> {
             if (!enabled) trace.outcome("error", "disabled");
             if (!enabled) return Flux.just(ReadingEvent.message("error", "伴读暂时关闭，仍可阅读原文。"));
-            return admission.run(context.getOrDefault(READER_OWNER, null), () -> Flux.just(ReadingEvent.message("progress", "正在核对原文…"))
+            Long owner = context.getOrDefault(READER_OWNER, null);
+            java.util.function.Supplier<Flux<ReadingEvent>> work = () -> Flux.just(ReadingEvent.message("progress", "正在核对原文…"))
                     .concatWith(Flux.defer(() -> prepare(id, question.strip(), pageSha, topK, budget, streamText, history.relevant(question), focus, trace))
                             .subscribeOn(Schedulers.boundedElastic()))
                     .concatWithValues(ReadingEvent.message("done", null))
                     .timeout(Duration.ofSeconds(40))
                     .onErrorResume(failure -> {
+                        if (failure instanceof AiDispatch.Busy busy) return Flux.error(busy);
                         trace.failed(failure);
                         if (failure instanceof SourceChanged) trace.outcome("error", "source_changed");
                         if (failure instanceof FocusUnavailable unavailable) {
@@ -166,7 +171,13 @@ public class RagQueryService {
                         if (!changed) log.warn("Reading failed for {} ({})", id, failure.getClass().getSimpleName());
                         return Flux.just(ReadingEvent.message("error", changed
                                 ? "原文已更新或暂不可读，请刷新后重试。" : "暂时无法生成回答，请稍后重试。"));
-                    }));
+                    });
+            if (dispatch == null) return admission.run(owner, work);
+            return dispatch.stream(AiDispatch.Lane.READER, owner, ReadingEvent.message("progress", "正在排队…"), work)
+                    .onErrorResume(AiDispatch.Busy.class, busy -> {
+                        trace.outcome("busy", busy.reason());
+                        return Flux.just(ReadingEvent.message("error", busy.getMessage()));
+                    });
         });
         return trace.stream(result, event -> trace.event(event.type(), event.text()));
     }

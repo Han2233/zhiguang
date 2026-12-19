@@ -1,5 +1,6 @@
 package com.tongji.comment;
 
+import com.tongji.llm.dispatch.AiDispatch;
 import com.tongji.llm.observe.AiObservations;
 import com.tongji.llm.observe.AiTrace;
 import com.tongji.llm.rag.PublicCommentAnswer;
@@ -19,6 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 @Slf4j
 class CommentTaskWorker {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiDispatch dispatch;
     record Queued() {}
 
     private final CommentTasks tasks;
@@ -40,10 +43,15 @@ class CommentTaskWorker {
             queued.set(false);
             try {
                 while (!pool.isShutdown()) {
-                    CommentTasks.Job job = tasks.claim();
-                    if (job == null) break;
-                    run(job);
+                    if (dispatch == null) {
+                        if (!claimAndRun()) break;
+                    } else if (!tasks.hasReadyJob() || !dispatch.blocking(AiDispatch.Lane.PUBLIC, null, this::claimAndRun)) {
+                        break;
+                    }
                 }
+            } catch (AiDispatch.Busy saturated) {
+                // No lease yet: leave it durable and do not consume the user's retry allowance.
+                if (!pool.isShutdown()) pool.schedule(this::wake, 5, TimeUnit.SECONDS);
             } catch (RuntimeException unavailable) {
                 log.warn("Comment task store unavailable ({})", unavailable.getClass().getSimpleName());
             }
@@ -52,6 +60,13 @@ class CommentTaskWorker {
 
     @Autowired(required = false)
     private AiObservations observations;
+
+    private boolean claimAndRun() {
+        CommentTasks.Job job = tasks.claim();
+        if (job == null) return false;
+        run(job);
+        return true;
+    }
 
     // Inference is outside the short claim / completion transactions.
     void run(CommentTasks.Job job) {
@@ -62,7 +77,8 @@ class CommentTaskWorker {
                 var result = answer.answer(job.postId(), job.question(), job.trail());
                 trace.run("publish", () -> tasks.succeed(job, result));
             } catch (RuntimeException failure) {
-                trace.failed(failure);
+                if (failure instanceof AiDispatch.Busy busy) trace.outcome("busy", busy.reason());
+                else trace.failed(failure);
                 log.warn("Comment task {} failed ({})", job.taskId(), failure.getClass().getSimpleName());
                 trace.run("record_failure", () -> tasks.fail(job));
                 if (!pool.isShutdown()) {

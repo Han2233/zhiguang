@@ -1,5 +1,6 @@
 package com.tongji.llm.rag;
 
+import com.tongji.llm.dispatch.AiDispatch;
 import com.tongji.llm.observe.AiTrace;
 import com.tongji.llm.observe.ObservedModel;
 
@@ -177,10 +178,13 @@ public class DiscussionWriter {
                     .map(raw -> trace.time("verify", () -> verify(raw, byId, refs)))
                     .timeout(TIMEOUT)
                     .flatMap(verified -> reviewTimes(generator, verified, deadlineNanos))
-                    .contextWrite(trace::attach)
+                    .contextWrite(trace::attach).contextWrite(AiDispatch::attach)
                     .blockOptional().orElseGet(List::of);
             if (points.isEmpty()) trace.outcome("fallback", "invalid_answer");
             return points;
+        } catch (AiDispatch.Busy busy) {
+            // Local overload must not turn into a cached fallback for every reader.
+            throw busy;
         } catch (JsonProcessingException | RuntimeException unavailable) {
             trace.fallback(unavailable);
             return List.of();

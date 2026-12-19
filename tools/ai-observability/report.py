@@ -13,7 +13,7 @@ import sys
 
 MARKER = 'AI_OBS '
 OUTCOMES = ('success', 'error', 'cancelled', 'busy', 'fallback', 'refused', 'unknown')
-STAGES = ('queue', 'retrieval', 'read', 'evidence', 'verify', 'publish', 'record_failure')
+STAGES = ('queue', 'dispatch_queue', 'model_queue', 'retrieval', 'read', 'evidence', 'verify', 'publish', 'record_failure')
 CALL_FIELDS = ('seq', 'phase', 'route', 'ms', 'firstMs', 'result', 'input', 'cached', 'output', 'costCny', 'tariff', 'finish')
 LATENCY_FIELDS = ('totalMs', 'firstTextMs', 'firstVerifiedMs')
 

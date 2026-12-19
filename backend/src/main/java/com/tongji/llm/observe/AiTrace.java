@@ -1,5 +1,6 @@
 package com.tongji.llm.observe;
 
+import com.tongji.llm.dispatch.AiDispatch;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -127,6 +128,7 @@ public final class AiTrace {
 
     static String cause(Throwable error) {
         for (int i = 0; i < 8 && error != null; i++, error = error.getCause()) {
+            if (error instanceof AiDispatch.Busy busy) return busy.reason();
             if (error instanceof IllegalStateException) {
                 // Match only fixed application failures. Never export exception messages.
                 switch (Objects.toString(error.getMessage(), "")) {

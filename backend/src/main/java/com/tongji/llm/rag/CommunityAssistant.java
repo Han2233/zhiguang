@@ -1,5 +1,6 @@
 package com.tongji.llm.rag;
 
+import com.tongji.llm.dispatch.AiDispatch;
 import com.tongji.llm.observe.AiTrace;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -24,6 +25,8 @@ import java.util.concurrent.Semaphore;
 @Slf4j
 @RequiredArgsConstructor
 class CommunityAssistant {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiDispatch dispatch;
     private final CommunityLibrary library;
     private final CommunityWriter writer;
     private final Semaphore slots = new Semaphore(2);
@@ -58,6 +61,11 @@ class CommunityAssistant {
         var history = new DialogueMemory(questions, answers);
         return Mono.defer(() -> {
             if (!enabled) return Mono.empty();
+            if (dispatch != null) {
+                return dispatch.stream(AiDispatch.Lane.SEARCH, owner, null,
+                                () -> restoreSources(owner, sources, history).flux())
+                        .singleOrEmpty().onErrorMap(AiDispatch.Busy.class, ignored -> new Busy());
+            }
             // Release the shared assistant slot before publishing a new context for immediate follow-up.
             return Mono.using(() -> {
                 if (!reserve(owner)) throw new Busy();
@@ -138,15 +146,14 @@ class CommunityAssistant {
         Flux<CommunityAnswer> result = Flux.defer(() -> {
             if (!enabled) trace.outcome("error", "disabled");
             if (!enabled) return Flux.just(new Failure("error", "UNAVAILABLE", "问知光暂时关闭。"));
-            var busy = new Failure("error", "BUSY", "请稍后再问。");
-            if (!trace.time("queue", () -> reserve(owner))) return Flux.just(busy);
             String status = contextId != null ? "正在复核上一轮的原文…" :
                     selection == null ? "正在检索站内公开知文…" : "正在核对选中的知文…";
-            return Flux.<CommunityAnswer>just(new Notice("progress", status))
+            java.util.function.Supplier<Flux<CommunityAnswer>> work = () -> Flux.<CommunityAnswer>just(new Notice("progress", status))
                     .concatWith(Flux.defer(() -> prepare(owner, question, selection, contextId, streamText, overview, trace))
                             .subscribeOn(Schedulers.boundedElastic()))
                     .timeout(Duration.ofSeconds(40))
                     .onErrorResume(failure -> {
+                        if (failure instanceof AiDispatch.Busy busy) return Flux.error(busy);
                         trace.failed(failure);
                         if (failure instanceof SourceChanged) {
                             return Flux.just(new Failure("error", "SOURCE_CHANGED", "有文章已更新或不可读，请重新选择。"));
@@ -156,15 +163,24 @@ class CommunityAssistant {
                         }
                         log.warn("Community answer unavailable ({})", failure.getClass().getSimpleName());
                         return Flux.just(new Failure("error", "UNAVAILABLE", "暂时无法核对原文，请稍后重试。"));
-                    })
-                    .doFinally(signal -> release(owner));
+                    });
+            if (dispatch == null) {
+                if (!trace.time("queue", () -> reserve(owner))) return Flux.just(new Failure("error", "BUSY", "请稍后再问。"));
+                return work.get().doFinally(signal -> release(owner));
+            }
+            return dispatch.stream(overview ? AiDispatch.Lane.OVERVIEW : AiDispatch.Lane.SEARCH, owner,
+                            new Notice("progress", "正在排队…"), work)
+                    .onErrorResume(AiDispatch.Busy.class, busy -> {
+                        trace.outcome("busy", busy.reason());
+                        return Flux.just(new Failure("error", "BUSY", busy.getMessage()));
+                    });
         });
         return trace.stream(result, event -> {
             if (event instanceof Claim claim) trace.event(event.type(), claim.text());
             if (event instanceof Notice notice) trace.event(event.type(), notice.text());
             if (event instanceof Failure failure) {
                 switch (failure.code()) {
-                    case "BUSY" -> trace.outcome("busy", "admission");
+                    case "BUSY" -> { if (dispatch == null) trace.outcome("busy", "admission"); }
                     case "SOURCE_CHANGED" -> trace.outcome("error", "source_changed");
                     case "CONTEXT_EXPIRED" -> trace.outcome("error", "context_expired");
                     default -> trace.event("error", null);

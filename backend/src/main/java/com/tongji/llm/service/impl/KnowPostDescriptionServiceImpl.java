@@ -1,5 +1,6 @@
 package com.tongji.llm.service.impl;
 
+import com.tongji.llm.dispatch.AiDispatch;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -56,6 +57,8 @@ public class KnowPostDescriptionServiceImpl implements KnowPostDescriptionServic
                 String checked = trace.time("verify", () -> verifiedDescription(result, article));
                 if (checked != null) return checked;
             }
+        } catch (AiDispatch.Busy busy) {
+            throw busy;
         } catch (Exception unavailable) {
             trace.failed(unavailable);
             throw failure();

@@ -71,6 +71,35 @@ class CommentTaskWorkerTest {
     }
 
     @Test
+    void aSaturatedWorkerLeavesTheTaskUnclaimedUntilThereIsRoom() throws Exception {
+        var tasks = mock(CommentTasks.class);
+        var answer = mock(PublicCommentAnswer.class);
+        var limits = new com.tongji.llm.dispatch.DispatchLimits();
+        limits.setCapacity(1);
+        var dispatcher = new com.tongji.llm.dispatch.AiDispatch(limits);
+        var reader = dispatcher.stream(com.tongji.llm.dispatch.AiDispatch.Lane.READER, 1L, null,
+                reactor.core.publisher.Flux::never).subscribe();
+        var job = job(1L);
+        when(tasks.hasReadyJob()).thenReturn(true, false);
+        when(tasks.claim()).thenReturn(job);
+        var reply = new Result("答案", List.of(), List.of());
+        when(answer.answer(job.postId(), job.question(), job.trail())).thenReturn(reply);
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(com.tongji.llm.dispatch.AiDispatch.class, () -> dispatcher);
+            context.registerBean(CommentTaskWorker.class, () -> new CommentTaskWorker(tasks, answer));
+            context.refresh();
+            context.getBean(CommentTaskWorker.class).wake();
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (dispatcher.snapshot().waiting() != 1 && System.nanoTime() < end) Thread.sleep(5);
+            assertEquals(1, dispatcher.snapshot().waiting());
+            verify(tasks, never()).claim();
+            reader.dispose();
+            verify(tasks, timeout(1500).times(1)).succeed(job, reply);
+            verify(tasks, never()).fail(job);
+        } finally { reader.dispose(); }
+    }
+
+    @Test
     void modelFailureReturnsTheSameLeaseToTheTaskStoreWithoutPublishing() {
         var tasks = mock(CommentTasks.class);
         var answer = mock(PublicCommentAnswer.class);

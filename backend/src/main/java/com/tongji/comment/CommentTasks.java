@@ -154,6 +154,16 @@ public class CommentTasks {
                 """, System.currentTimeMillis(), postId, postId);
     }
 
+    // A cheap hint for idle sweeps. Only claim() may grant a lease.
+    public boolean hasReadyJob() {
+        long now = System.currentTimeMillis();
+        return !jdbc.queryForList("""
+                SELECT id FROM knowpost_comment_task
+                WHERE (state = 'pending' AND ready_at_ms <= ?) OR (state = 'running' AND lease_until_ms <= ?)
+                LIMIT 1
+                """, Long.class, now, now).isEmpty();
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Job claim() {
         long now = System.currentTimeMillis();
