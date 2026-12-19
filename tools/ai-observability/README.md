@@ -35,3 +35,11 @@ python3 -B -m unittest -v
 - `zhiguang.ai.observation.enabled=false` 并重启可停用观测。无需单独部署服务。记录由 `zhiguang.ai` 的 INFO 日志输出，按 `AI_OBS ` 前缀提取。原始业务日志可能含有独立于本功能的敏感信息。报表按请求编号去重，断电、强制退出或日志缺失时无法据此完整对账。
 - Micrometer 注册 `zhiguang.ai.requests`、`stages`、`calls`、`reasons`、`tokens`、`usage.unknown`、`cost.cny`、`cost.unknown` 等同前缀指标。未扩大 Actuator 网络暴露范围。输入量包含缓存命中量，不能相加。服务端检索包含候选召回和初排，读原文统计最终入选文章，核验为多次累计，可和模型时间重叠。
 - 流式调用按当前 Spring AI 1.0.3 的每次模型订阅计数。同步调用通过 Spring Boot 的 RestClient 定制器，使用项目已有的 Apache HttpClient 5 系统默认设置，在内部重试之后计数。只在当前线程执行被观测的模型时记录。升级 SDK 或切换传输实现后，重新运行 `AiTraceTest` 核对 HTTP 次数。底层连接重建和服务商内部尝试不单独计费统计。
+
+## 站内实时监控
+
+使用有监控权限的账号登录，进入「我的 → AI 监控中心」（`/profile?tab=monitor`）。仅页面可见时每 3 秒刷新，支持近 15 分钟、1 小时和 24 小时。点开请求查看分段耗时和每次模型调用。异常筛选包含失败与繁忙。
+
+监控权限默认关闭。在后端工作目录中单独创建 `ai-monitor.properties`，将 `zhiguang.ai.monitor.admin-ids` 设为逗号分隔的数字用户 ID 列表，重启后生效。名单仅授予查看监控的权限。请勿提交本地名单或在正式环境授权共享体验账号。关闭 `zhiguang.ai.observation.enabled` 会同时关掉监控访问。
+
+`GET /api/v1/ai-monitor/access` 返回当前账号的权限。`GET /api/v1/ai-monitor?minutes=60` 独立校验访问令牌及名单，不返回用户信息、提问或答案。数据来自当前后端进程的内存，最多统计最近 24 小时的 2,000 次请求，展示最近 50 次明细。重启后从头统计，历史记录仍可用上面的离线报表查看。费用是估算值，缺失用量单独标记。

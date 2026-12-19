@@ -109,3 +109,16 @@
 .sync { background: #fff2ea; white-space: nowrap; }
 .sync:hover { background: #ffe3d1; }
 .error button:hover { text-decoration: underline; }
+.monitorLink { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+.monitorLink svg { color: var(--color-primary); width: 18px; height: 18px; }
+@media (max-width: 620px) {
+  .tabs:has(.monitorLink) { gap: 14px; }
+  .tabs:has(.monitorLink) a { font-size: 15px; white-space: nowrap; }
+  .postsHeading:has(.monitorLink) { flex-wrap: wrap; gap: 6px; }
+  .monitorLink svg { width: 15px; height: 15px; }
+}
+@media (max-width: 390px) {
+  .tabs:has(.monitorLink) { gap: 11px; }
+  .tabs:has(.monitorLink) a { font-size: 14px; }
+  .postsHeading:has(.monitorLink) .write svg { display: none; }
+}

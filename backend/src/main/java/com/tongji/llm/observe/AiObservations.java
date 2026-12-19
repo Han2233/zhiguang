@@ -7,6 +7,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -28,10 +29,17 @@ public class AiObservations extends OncePerRequestFilter {
     private final boolean enabled;
     private final AiPricing pricing;
     private final MeterRegistry meters;
+    private final AiMonitor monitor;
 
-    public AiObservations(MeterRegistry meters,
-                          @Value("${zhiguang.ai.observation.enabled:true}") boolean enabled,
-                          @Value("${zhiguang.ai.observation.holidays:}") Set<String> holidays) {
+    public AiObservations(MeterRegistry meters, boolean enabled, Set<String> holidays) {
+        this(meters, enabled, holidays, new AiMonitor());
+    }
+
+    @Autowired
+    AiObservations(MeterRegistry meters,
+                   @Value("${zhiguang.ai.observation.enabled:true}") boolean enabled,
+                   @Value("${zhiguang.ai.observation.holidays:}") Set<String> holidays, AiMonitor monitor) {
+        this.monitor = monitor;
         this.meters = meters;
         this.enabled = enabled;
         this.pricing = new AiPricing(holidays);
@@ -56,7 +64,7 @@ public class AiObservations extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        var trace = new AiTrace(name, this::publish, pricing);
+        var trace = start(name);
         response.setHeader("X-AI-Request-Id", trace.id());
         try (var scope = trace.bind()) {
             chain.doFilter(request, response);
@@ -74,12 +82,18 @@ public class AiObservations extends OncePerRequestFilter {
 
     public AiTrace job(long taskId, long generation, long readyAt) {
         if (!enabled) return AiTrace.OFF;
-        var trace = new AiTrace("public_comment", this::publish, pricing);
+        var trace = start("public_comment");
         trace.job(taskId, generation, readyAt);
         return trace;
     }
 
+    private AiTrace start(String entry) {
+        monitor.started();
+        return new AiTrace(entry, this::publish, pricing);
+    }
+
     void publish(AiTrace.Request row) {
+        monitor.completed(row);
         try {
             LoggerFactory.getLogger("zhiguang.ai").info("AI_OBS {}", JSON.writeValueAsString(row));
         } catch (Exception ignored) {

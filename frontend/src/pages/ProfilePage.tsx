@@ -1,9 +1,10 @@
 import ProfileChats from "./ProfileChats";
+import AiMonitor, { useMonitorAccess } from "./AiMonitor";
 import { LightMark } from "./AssistantChat";
 import { assistantOwner } from "./searchAssistantSession";
 import { appendPosts } from "./discovery";
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import AppLayout from "@/components/layout/AppLayout";
 import MainHeader from "@/components/layout/MainHeader";
 import FeedCard from "@/components/cards/FeedCard";
@@ -78,9 +79,11 @@ function PublishedPosts({ token }: { token: string }) {
 }
 
 export default function ProfilePage() {
-  const { user, tokens } = useAuth();
+  const { user, tokens, isLoading } = useAuth();
   const [params] = useSearchParams();
   const chats = params.get("tab") === "chats";
+  const monitor = params.get("tab") === "monitor";
+  const access = useMonitorAccess(!isLoading && user ? tokens?.accessToken : undefined);
   const owner = assistantOwner(user, tokens?.accessToken);
   if (!tokens?.accessToken) {
     return (
@@ -91,7 +94,7 @@ export default function ProfilePage() {
             <span className={styles.light}><LightMark /></span>
             登录后可查看你的主页
           </h2>
-          <Link className={styles.login} to="/login" state={{ from: chats ? "/profile?tab=chats" : "/profile" }}>
+          <Link className={styles.login} to="/login" state={{ from: chats ? "/profile?tab=chats" : monitor ? "/profile?tab=monitor" : "/profile" }}>
             登录 <ArrowRightIcon width={14} height={14} aria-hidden />
           </Link>
         </section>
@@ -101,6 +104,8 @@ export default function ProfilePage() {
   if (!user) {
     return <AppLayout header={<MainHeader headline="个人主页" />}><p className={styles.status} role="status">正在读取个人资料…</p></AppLayout>;
   }
+
+  if (monitor && !isLoading && !access.pending && !access.allowed) return <Navigate to="/profile" replace />;
 
   const name = user.nickname || user.phone || user.email || "知光用户";
   const tags = profileTags(user.tagJson);
@@ -123,12 +128,16 @@ export default function ProfilePage() {
       <div className={styles.posts}>
         <div className={styles.postsHeading}>
           <nav aria-label="个人内容" className={styles.tabs}>
-            <Link to="/profile" aria-current={chats ? undefined : "page"}>我的知文</Link>
+            <Link to="/profile" aria-current={chats || monitor ? undefined : "page"}>我的知文</Link>
             <Link to="/profile?tab=chats" aria-current={chats ? "page" : undefined}>我的对话</Link>
+            {access.allowed && <Link to="/profile?tab=monitor" className={styles.monitorLink}
+              aria-current={monitor ? "page" : undefined}><LightMark />AI 监控中心</Link>}
           </nav>
-          {!chats && <Link to="/create" className={styles.write}>写知文 <ArrowRightIcon width={16} height={16} aria-hidden /></Link>}
+          {!chats && !monitor && <Link to="/create" className={styles.write}>写知文 <ArrowRightIcon width={16} height={16} aria-hidden /></Link>}
         </div>
-        {chats ? <ProfileChats key={owner} owner={owner} requested /> :
+        {monitor ? (access.allowed
+          ? <AiMonitor key={owner} token={tokens.accessToken} onDenied={access.deny} />
+          : <p className={styles.status} role="status">正在加载…</p>) : chats ? <ProfileChats key={owner} owner={owner} requested /> :
           <PublishedPosts key={user.id} token={tokens.accessToken} />}
       </div>
     </AppLayout>
