@@ -10,6 +10,8 @@ import org.springframework.stereotype.Component;
 @Getter @Setter
 public class DispatchLimits {
     private int capacity = 6;
+    // Borrow only idle operation seats. Keep the global, model and queue budgets unchanged.
+    private int readerExtraSlots = 2;
     private int queueCapacity = 12;
     private int modelCapacity = 5;
     private int waitMs = 9000;
@@ -23,7 +25,7 @@ public class DispatchLimits {
     private int globalPerMinute = 180;
 
     void validate() {
-        if (capacity < 1 || capacity > 256 || queueCapacity < 0 || queueCapacity > 1024 ||
+        if (readerExtraSlots < 0 || readerExtraSlots > 2 || capacity < 1 || capacity > 256 || queueCapacity < 0 || queueCapacity > 1024 ||
                 modelCapacity < 1 || modelCapacity > 256 || waitMs < 1 || waitMs > 30000 ||
                 modelWaitMs < 1 || modelWaitMs > 15000 || agingMs < 1 || accountBurst < 1 ||
                 accountPerMinute < 1 || guestBurst < 1 || guestPerMinute < 1 ||

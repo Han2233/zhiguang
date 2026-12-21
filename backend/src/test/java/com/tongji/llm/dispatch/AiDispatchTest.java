@@ -32,6 +32,72 @@ class AiDispatchTest {
     }
 
     @Test
+    void lendingKeepsASearchSeatAndReturnsBorrowedCapacityToOtherWaitingPools() {
+        for (int extra = 0; extra <= 2; extra++) {
+            limits.setReaderExtraSlots(extra);
+            var d = new AiDispatch(limits);
+            var readers = java.util.stream.LongStream.range(1, 7)
+                    .mapToObj(id -> d.stream(READER, id, null, Flux::never).subscribe()).toList();
+            assertEquals(3 + extra, d.snapshot().running());
+            assertEquals(3 - extra, d.snapshot().waiting());
+            var search = d.stream(SEARCH, 7L, null, Flux::never).subscribe();
+            assertEquals(4 + extra, d.snapshot().running());
+            var order = new ArrayList<String>();
+            var batch = d.stream(WRITING, 8L, null, () -> {
+                order.add("batch");
+                return Flux.never();
+            }).subscribe();
+            readers.getFirst().dispose();
+            assertEquals(List.of("batch"), order);
+            assertTrue(d.snapshot().running() <= 6);
+            search.dispose();
+            batch.dispose();
+            readers.forEach(reactor.core.Disposable::dispose);
+            empty(d);
+        }
+    }
+
+    @Test
+    void aFollowerCanTradeSeatsWithAnIndependentReaderEvenAtQueueLimit() {
+        limits.setCapacity(2);
+        limits.setQueueCapacity(1);
+        var d = new AiDispatch(limits);
+        var leader = d.stream(READER, 1L, null, Flux::never).subscribe();
+        var result = reactor.core.publisher.Sinks.<String>one();
+        var park = reactor.core.publisher.Sinks.empty();
+        var follower = d.stream(READER, 2L, null,
+                () -> park.asMono().then(AiDispatch.waitForSummary(result.asMono())).flux()).single().toFuture();
+        var independent = d.stream(READER, 3L, null, () -> Flux.just("separate")).single().toFuture();
+        assertEquals(1, d.snapshot().waiting());
+        park.tryEmitEmpty().orThrow();
+        assertTrue(independent.isDone());
+        assertEquals("separate", independent.join());
+        assertEquals(1, d.snapshot().waiting());
+        assertEquals(1, d.snapshot().running());
+        assertEquals("account_busy", assertThrows(Busy.class, () -> d.blocking(SEARCH, 2L, () -> 1)).reason());
+        result.tryEmitValue("checked").orThrow();
+        assertEquals("checked", follower.join());
+        leader.dispose();
+        empty(d);
+    }
+
+    @Test
+    void parkedReadersDoNotOverflowTheQueueWhenNobodyCanTakeTheirSeat() {
+        limits.setCapacity(2);
+        limits.setQueueCapacity(1);
+        var d = new AiDispatch(limits);
+        var shared = reactor.core.publisher.Sinks.<String>one();
+        var first = d.stream(READER, 1L, null, () -> AiDispatch.waitForSummary(shared.asMono()).flux()).subscribe();
+        var second = d.stream(READER, 2L, null, () -> AiDispatch.waitForSummary(shared.asMono()).flux()).subscribe();
+        assertEquals(1, d.snapshot().waiting());
+        assertEquals(1, d.snapshot().running());
+        shared.tryEmitValue("verified").orThrow();
+        first.dispose();
+        second.dispose();
+        empty(d);
+    }
+
+    @Test
     void sharedWaitReleasesItsSeatButRetainsTheAccountAndQueueBoundUntilResume() {
         limits.setCapacity(1);
         limits.setQueueCapacity(1);

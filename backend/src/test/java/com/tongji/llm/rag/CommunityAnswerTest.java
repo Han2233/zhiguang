@@ -275,6 +275,15 @@ class CommunityAnswerTest {
     }
 
     @Test
+    void anImmediateNextQuestionCanStartFromTheCompletionCallback() {
+        setup(Flux.just("{\"insufficient\":true}"));
+        var results = service.answer(1, "问题", ids, null)
+                .concatWith(Flux.defer(() -> service.answer(1, "再问一次", ids, null)))
+                .collectList().block(Duration.ofSeconds(5));
+        assertEquals(2, results.stream().filter(Done.class::isInstance).count(), results::toString);
+    }
+
+    @Test
     void malformedAndTruncatedResponsesDoNotCommitHistoryButARealAbstentionCan() {
         for (Flux<String> tokens : List.of(Flux.<String>empty(), Flux.just("{invalid"))) {
             setup(tokens);

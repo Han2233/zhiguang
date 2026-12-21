@@ -170,16 +170,36 @@ final class DispatchGate {
         }
         // Keep an interactive seat even when batch work fills all its own pools.
         if (lane.priority > 0 && capacity > 1 && lower >= capacity - 1) return false;
-        return model || group < lane.pool.limit;
+        // Retrieval, source checks and replay may overlap. Never lend model concurrency:
+        // extra readers must not multiply a burst of 429s or consume the other lanes' slots.
+        if (model) return lane != Lane.READER || group < lane.pool.limit;
+        if (group < lane.pool.limit) return true;
+        // Preserve room for a different lane even if every active request is a reader.
+        return lane == Lane.READER && group < capacity - 1
+                && group < lane.pool.limit + limits.getReaderExtraSlots();
+    }
+
+    private boolean borrowingReader() {
+        if (model || limits.getReaderExtraSlots() == 0) return false;
+        int readers = 0;
+        for (Ticket ticket : running) {
+            if (ticket.lane == Lane.READER && ++readers >= Lane.READER.pool.limit) return true;
+        }
+        return false;
     }
 
     private boolean parkReader(Ticket ticket) {
         var admitted = new ArrayList<Ticket>();
         synchronized (this) {
-            if (model || ticket.owner == null || ticket.lane != Lane.READER
-                    || waiting.size() + sharing.size() >= queueLimit || !running.remove(ticket)) return false;
-            sharing.add(ticket);
+            if (model || ticket.owner == null || ticket.lane != Lane.READER || !running.remove(ticket)) return false;
+            // A full queue can still trade one ready waiter for a parked follower under this lock.
+            // If no waiter can use the seat, keep the original ticket without exceeding the queue bound.
             promote(admitted);
+            if (waiting.size() + sharing.size() >= queueLimit) {
+                running.add(ticket);
+                return false;
+            }
+            sharing.add(ticket);
         }
         for (Ticket next : admitted) next.startSignal().tryEmitEmpty();
         return true;
@@ -211,16 +231,19 @@ final class DispatchGate {
 
     private Ticket nextEligible(long now) {
         Ticket next = null;
+        boolean borrowed = borrowingReader();
         long best = Long.MIN_VALUE;
         for (Ticket candidate : waiting) {
             long waited = now - candidate.submitted();
             if (candidate.expired || waited >= patience || !eligible(candidate.lane)) continue;
             // An earlier arrival overtakes a newer, higher-priority job after a bounded head start.
             long rank = waited - candidate.lane.priority * aging;
-            if (rank > best) {
-                next = candidate;
-                best = rank;
-            }
+            // A reader can borrow only when no eligible request needs its ordinary pool seat.
+            if (borrowed && next != null && (candidate.lane == Lane.READER) != (next.lane == Lane.READER)) {
+                if (candidate.lane == Lane.READER) continue;
+            } else if (rank <= best) continue;
+            next = candidate;
+            best = rank;
         }
         return next;
     }

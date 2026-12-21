@@ -171,7 +171,9 @@ class CommunityAssistant {
                     });
             if (dispatch == null) {
                 if (!trace.time("queue", () -> reserve(owner))) return Flux.just(new Failure("error", "BUSY", "请稍后再问。"));
-                return work.get().doFinally(signal -> release(owner));
+                // Like the shared dispatcher, release before propagating onComplete/onError.
+                // An immediate follow-up can subscribe inside that same callback.
+                return Flux.using(() -> owner, ignored -> work.get(), this::release, true);
             }
             return dispatch.stream(overview ? AiDispatch.Lane.OVERVIEW : AiDispatch.Lane.SEARCH, owner,
                             new Notice("progress", "正在排队…"), work)
