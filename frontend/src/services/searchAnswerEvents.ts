@@ -1,4 +1,4 @@
-import { dispatchMessage } from "./dispatchMessage.ts";
+import { dispatchMessage, resilienceMessage } from "./dispatchMessage.ts";
 import { readSseJson } from "./readSseJson.ts";
 
 export type SearchSource = {
@@ -23,11 +23,13 @@ export type SearchAnswerEvent =
 export class SearchAnswerError extends Error {
   readonly invalidatesContext: boolean;
   readonly needsLogin: boolean;
+  readonly retainSources: boolean;
 
-  constructor(message: string, invalidatesContext = false, needsLogin = false) {
+  constructor(message: string, invalidatesContext = false, needsLogin = false, retainSources = false) {
     super(message);
     this.invalidatesContext = invalidatesContext;
     this.needsLogin = needsLogin;
+    this.retainSources = retainSources;
   }
 }
 
@@ -35,6 +37,8 @@ export function searchAnswerError(status: number, code: unknown, text?: unknown)
   if (status === 401) return new SearchAnswerError("登录状态已失效，请重新登录。", true, true);
   if (code === "SOURCE_CHANGED") return new SearchAnswerError("参考文章已经更新或撤回，请重新提问。", true);
   if (code === "CONTEXT_EXPIRED" || status === 409) return new SearchAnswerError("原回答已失效，请重新提问。", true);
+  const resilience = resilienceMessage(code);
+  if (resilience) return new SearchAnswerError(resilience, false, false, status === 0 && String(code).toLowerCase() !== "deadline");
   if (code === "BUSY" || status === 429) return new SearchAnswerError(dispatchMessage(text) ?? "提问的人较多，请稍后重试。");
   if (status === 403) return new SearchAnswerError("当前账号暂时无法使用问知光。", true);
   if (status === 400) return new SearchAnswerError("请确认问题在 1 至 400 字以内，并确认所选知文可用。");

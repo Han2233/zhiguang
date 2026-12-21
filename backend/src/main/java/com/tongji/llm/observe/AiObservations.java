@@ -30,6 +30,8 @@ public class AiObservations extends OncePerRequestFilter {
     private final AiPricing pricing;
     private final MeterRegistry meters;
     private final AiMonitor monitor;
+    @Autowired(required = false)
+    private AiPolicy policy;
 
     public AiObservations(MeterRegistry meters, boolean enabled, Set<String> holidays) {
         this(meters, enabled, holidays, new AiMonitor());
@@ -46,7 +48,7 @@ public class AiObservations extends OncePerRequestFilter {
     }
 
     private String entry(HttpServletRequest request) {
-        if (!enabled) return null;
+        if (!enabled && policy == null) return null;
         String path = request.getRequestURI().substring(request.getContextPath().length());
         if ("GET".equals(request.getMethod()) && LEGACY.matcher(path).matches()) return "legacy";
         if (!"POST".equals(request.getMethod())) return null;
@@ -65,7 +67,7 @@ public class AiObservations extends OncePerRequestFilter {
             return;
         }
         var trace = start(name);
-        response.setHeader("X-AI-Request-Id", trace.id());
+        if (enabled) response.setHeader("X-AI-Request-Id", trace.id());
         try (var scope = trace.bind()) {
             chain.doFilter(request, response);
         } catch (RuntimeException | IOException | ServletException failure) {
@@ -81,15 +83,17 @@ public class AiObservations extends OncePerRequestFilter {
     }
 
     public AiTrace job(long taskId, long generation, long readyAt) {
-        if (!enabled) return AiTrace.OFF;
+        if (!enabled && policy == null) return AiTrace.OFF;
         var trace = start("public_comment");
         trace.job(taskId, generation, readyAt);
         return trace;
     }
 
     private AiTrace start(String entry) {
-        monitor.started();
-        return new AiTrace(entry, this::publish, pricing);
+        if (enabled) monitor.started();
+        var trace = new AiTrace(entry, enabled ? this::publish : ignored -> {}, pricing);
+        if (policy != null) trace.protect(policy);
+        return trace;
     }
 
     void publish(AiTrace.Request row) {

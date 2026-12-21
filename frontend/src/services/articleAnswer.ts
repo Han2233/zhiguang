@@ -1,9 +1,11 @@
-import { dispatchMessage } from "./dispatchMessage.ts";
+import { dispatchMessage, resilienceMessage } from "./dispatchMessage.ts";
 import { IncompleteEventStreamError, readSseJson } from "./readSseJson.ts";
 
 export type ArticleClaim = { type: "claim"; text: string; quote: string; line: number; endLine: number };
+export type ArticleExcerpt = Omit<ArticleClaim, "type"> & { type: "excerpt" };
 export type ArticleAnswerEvent =
   | ArticleClaim
+  | ArticleExcerpt
   | { type: "progress" | "insufficient" | "explanation" | "delta"; text: string }
   | { type: "done" | "discard" };
 
@@ -20,10 +22,12 @@ export class ArticleAnswerError extends Error {
   }
 }
 
-export function answerError(status: number, message: unknown): ArticleAnswerError {
+export function answerError(status: number, message: unknown, code?: unknown): ArticleAnswerError {
   if (message === "这条评论已不可见，请选另一条评论。" || message === "无法核对这段划选，请重新选择。" ||
       message === "划选或评论的请求格式有误。") return new ArticleAnswerError(message, false, true);
   if (status === 409 || message === refreshText) return new ArticleAnswerError(refreshText, true);
+  const resilience = resilienceMessage(code);
+  if (resilience) return new ArticleAnswerError(resilience);
   const busy = dispatchMessage(message);
   if (busy && (status === 0 || status === 429)) return new ArticleAnswerError(busy);
   if (status === 429) return new ArticleAnswerError("提问有些频繁，请稍后重试。");
@@ -52,6 +56,8 @@ export async function readArticleAnswer(
 ): Promise<void> {
   const sourceLines = source.split(/\r\n|[\r\n]/);
   let claims = 0;
+  let excerpts = 0;
+  let sawDraft = false;
   let finished = false;
   let draftLength = 0;
 
@@ -59,13 +65,14 @@ export async function readArticleAnswer(
     await readSseJson(stream, event => {
       if (!event || typeof event !== "object") return invalidAnswer();
       const { type, text } = event as Record<string, unknown>;
-      if (type === "error") throw answerError(0, text);
+      if (type === "error") throw answerError(0, text, (event as Record<string, unknown>).code);
       if (type === "done") {
         onEvent({ type });
         return true;
       }
       if (type === "delta") {
-        if (finished || claims >= 3 || typeof text !== "string" || !text.length) return invalidAnswer();
+        if (excerpts || finished || claims >= 3 || typeof text !== "string" || !text.length) return invalidAnswer();
+        sawDraft = true;
         draftLength += text.length;
         if (draftLength > 4096) return invalidAnswer();
         onEvent({ type, text });
@@ -77,7 +84,13 @@ export async function readArticleAnswer(
         onEvent({ type });
         return false;
       }
-      if (typeof text !== "string" || !text.trim()) return invalidAnswer();
+      if (type === "excerpt") {
+        if (claims || finished || sawDraft || excerpts >= 2 || text !== "原文摘录") return invalidAnswer();
+        excerpts++;
+        onEvent({ ...articleClaim(event, sourceLines), type });
+        return false;
+      }
+      if (excerpts || typeof text !== "string" || !text.trim()) return invalidAnswer();
       if (type === "progress" && !claims && !finished) {
         onEvent({ type, text });
       } else if ((type === "insufficient" || type === "explanation") && !claims && !finished) {

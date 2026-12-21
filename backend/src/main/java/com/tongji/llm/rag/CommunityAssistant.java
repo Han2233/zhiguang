@@ -2,6 +2,7 @@ package com.tongji.llm.rag;
 
 import com.tongji.llm.dispatch.AiDispatch;
 import com.tongji.llm.observe.AiTrace;
+import com.tongji.llm.observe.AiPolicy;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.tongji.knowpost.model.CommunitySource;
@@ -151,10 +152,14 @@ class CommunityAssistant {
             java.util.function.Supplier<Flux<CommunityAnswer>> work = () -> Flux.<CommunityAnswer>just(new Notice("progress", status))
                     .concatWith(Flux.defer(() -> prepare(owner, question, selection, contextId, streamText, overview, trace))
                             .subscribeOn(Schedulers.boundedElastic()))
+                    .transform(trace::deadline)
                     .timeout(Duration.ofSeconds(40))
                     .onErrorResume(failure -> {
                         if (failure instanceof AiDispatch.Busy busy) return Flux.error(busy);
                         trace.failed(failure);
+                        if (failure instanceof AiPolicy.Blocked blocked) {
+                            return Flux.just(new Failure("error", "DEADLINE", blocked.getMessage()));
+                        }
                         if (failure instanceof SourceChanged) {
                             return Flux.just(new Failure("error", "SOURCE_CHANGED", "有文章已更新或不可读，请重新选择。"));
                         }
@@ -286,6 +291,16 @@ class CommunityAssistant {
                     return new Done("done", remember(owner, rows, history.append(question, answer.toString())));
                 }).subscribeOn(Schedulers.boundedElastic()))
                 // Deliver a failed decode only after the source check. Do not subscribe to remember().
-                .takeUntil(Failure.class::isInstance);
+                .takeUntil(Failure.class::isInstance)
+                .onErrorResume(AiPolicy.Blocked.class, blocked -> {
+                    if ("deadline".equals(blocked.reason())) return Flux.error(blocked);
+                    // Preserve only the source list, and only if it is still public. Never save a partial answer.
+                    return Mono.fromCallable(() -> {
+                        if (!rows.isEmpty()) trace.run("verify", () -> library.verify(rows));
+                        trace.failed(blocked);
+                        return (CommunityAnswer) new Failure("error", blocked.reason().toUpperCase(java.util.Locale.ROOT),
+                                blocked.getMessage());
+                    }).subscribeOn(Schedulers.boundedElastic());
+                });
     }
 }

@@ -22,8 +22,10 @@ import java.util.TreeMap;
 @Repository
 @RequiredArgsConstructor
 public class CommentTasks {
-    private static final int MAX_ATTEMPTS = 3;
+    static final int MAX_ATTEMPTS = 3;
     private static final long LEASE_MS = 90_000L;
+    private static final long GENERATION_WINDOW_MS = 5 * 60_000L;
+    private static final long MIN_REMAINING_MS = 45_000L;
     private static final long HOUR_MS = 3_600_000L;
     private static final long[] RETRY_DELAY_MS = {5_000L, 15_000L};
 
@@ -176,7 +178,7 @@ public class CommentTasks {
         long id = eligible.getFirst();
         List<Job> inputs = jdbc.query("""
                 SELECT t.generation, t.attempts, t.post_id, t.trigger_id, q.body AS question,
-                       CASE WHEN t.state = 'running' THEN t.lease_until_ms ELSE t.ready_at_ms END AS ready_at_ms,
+                       t.ready_at_ms,
                        CASE WHEN replied.assistant_task_id IS NULL THEN replied.body END AS parent_text,
                        CASE WHEN t.root_id <> t.trigger_id AND t.root_id <> COALESCE(q.parent_id, 0)
                             THEN original.body END AS root_text,
@@ -198,14 +200,15 @@ public class CommentTasks {
             return null;
         }
         Job job = inputs.getFirst();
-        if (job.attempt() > MAX_ATTEMPTS) {
+        long deadline = job.readyAt() + GENERATION_WINDOW_MS;
+        if (job.attempt() > MAX_ATTEMPTS || deadline - now < MIN_REMAINING_MS) {
             terminal(id, "failed");
             return null;
         }
         jdbc.update("""
                 UPDATE knowpost_comment_task SET state = 'running', attempts = ?, generation = ?, lease_until_ms = ?
                 WHERE id = ?
-                """, job.attempt(), job.generation(), now + LEASE_MS, id);
+                """, job.attempt(), job.generation(), Math.min(now + LEASE_MS, deadline), id);
         return job;
     }
 
@@ -266,6 +269,13 @@ public class CommentTasks {
         jdbc.update("""
                 UPDATE knowpost_comment_task SET state = 'pending', lease_until_ms = NULL, ready_at_ms = ? WHERE id = ?
                 """, System.currentTimeMillis() + RETRY_DELAY_MS[job.attempt() - 1], job.taskId());
+    }
+
+    // Handled failures never trigger another background generation. An abandoned lease
+    // is still recoverable after a worker exits, within the durable attempt and time limits.
+    @Transactional
+    public void failPermanently(Job job) {
+        if (ownsLease(job)) terminal(job.taskId(), "failed");
     }
 
     private boolean sameVersion(CommunitySource source) {

@@ -5,6 +5,8 @@ import TagInput from "@/components/common/TagInput";
 import { useNavigate } from "react-router-dom";
 import { useRef, useState } from "react";
 import { knowpostService, uploadToPresigned, computeSha256 } from "@/services/knowpostService";
+import { ApiError } from "@/services/apiClient";
+import { resilienceMessage } from "@/services/dispatchMessage";
 import { useAuth } from "@/context/AuthContext";
 import styles from "./CreatePage.module.css";
 
@@ -164,8 +166,9 @@ const CreatePage = () => {
         setAiSummaryEnabled(true);
         setMessage("AI 摘要已生成");
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "生成失败";
-        setError(msg);
+        const code = err instanceof ApiError && err.data && typeof err.data === "object" && "code" in err.data
+          ? err.data.code : undefined;
+        setError(resilienceMessage(code) ?? "暂时无法生成摘要，你可以继续编辑已有内容。");
       } finally {
         setAiSummaryLoading(false);
       }

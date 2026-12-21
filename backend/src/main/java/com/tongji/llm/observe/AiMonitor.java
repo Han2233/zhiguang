@@ -17,6 +17,8 @@ import java.util.Map;
 final class AiMonitor {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AiDispatch dispatch;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiPolicy policy;
     static final int CAPACITY = 2_000;
     private static final long DAY = 86_400_000L;
     private final ArrayDeque<Row> history = new ArrayDeque<>();
@@ -33,7 +35,15 @@ final class AiMonitor {
     }
     record Snapshot(long asOf, boolean truncated, int active, int requests, int errors,
                     Long firstTextP50, Long totalP95, int calls, long tokens, int missingUsage,
-                    BigDecimal costCny, int missingCost, List<Row> recent, AiDispatch.Snapshot dispatch, Map<String, Integer> cache) {
+                    BigDecimal costCny, int missingCost, List<Row> recent, AiDispatch.Snapshot dispatch, Map<String, Integer> cache,
+                    AiPolicy.Snapshot protection) {
+        Snapshot(long asOf, boolean truncated, int active, int requests, int errors,
+                 Long firstTextP50, Long totalP95, int calls, long tokens, int missingUsage,
+                 BigDecimal costCny, int missingCost, List<Row> recent, AiDispatch.Snapshot dispatch, Map<String, Integer> cache) {
+            this(asOf, truncated, active, requests, errors, firstTextP50, totalP95, calls, tokens,
+                    missingUsage, costCny, missingCost, recent, dispatch, cache, null);
+        }
+
         Snapshot(long asOf, boolean truncated, int active, int requests, int errors,
                  Long firstTextP50, Long totalP95, int calls, long tokens, int missingUsage,
                  BigDecimal costCny, int missingCost, List<Row> recent, AiDispatch.Snapshot dispatch) {
@@ -101,7 +111,7 @@ final class AiMonitor {
         }
         return new Snapshot(now, truncated, running, count, errors, percentile(first, textCount, 0.50),
                 percentile(total, count, 0.95), calls, tokens, missingUsage, cost, missingCost, recent,
-                dispatch == null ? null : dispatch.snapshot(), Map.copyOf(cache));
+                dispatch == null ? null : dispatch.snapshot(), Map.copyOf(cache), policy == null ? null : policy.snapshot());
     }
 
     private static Long percentile(long[] values, int count, double p) {

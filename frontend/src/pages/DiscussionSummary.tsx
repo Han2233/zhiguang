@@ -81,6 +81,10 @@ export default function DiscussionSummary({ postId, token, busy, reveal }: Props
             <span>{digest.mode === "quotes" ? "原评论摘录" : "AI 总结"} · 参考 {digest.sampled} / {digest.total} 条真人评论</span>
             <time dateTime={digest.generatedAt}>{date.format(new Date(digest.generatedAt))}</time>
           </div>
+          {digest.mode === "quotes" && digest.degraded && <div className={styles.feedback} role="status">
+            暂时没能生成总结。
+            <button type="button" disabled={busy} onClick={() => setAttempt(n => n + 1)}>重试</button>
+          </div>}
           {digest.points.map((point, index) => <div key={index} className={styles.point}>
             <p><strong>{digest.mode === "quotes" ? (point.kind === "author" ? "作者" : "读者") : labels[point.kind]}</strong>
               {point.text}</p>

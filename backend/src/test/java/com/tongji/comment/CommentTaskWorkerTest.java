@@ -95,7 +95,7 @@ class CommentTaskWorkerTest {
             verify(tasks, never()).claim();
             reader.dispose();
             verify(tasks, timeout(1500).times(1)).succeed(job, reply);
-            verify(tasks, never()).fail(job);
+            verify(tasks, never()).failPermanently(job);
         } finally { reader.dispose(); }
     }
 
@@ -110,7 +110,29 @@ class CommentTaskWorkerTest {
 
         try {
             worker.run(job);
-            verify(tasks).fail(job);
+            verify(tasks).failPermanently(job);
+            verifyNoMoreInteractions(tasks);
+        } finally {
+            worker.stop();
+        }
+    }
+
+    @Test
+    void firstConnectionFailureMayRetryButTheSecondAttemptTerminates() {
+        var tasks = mock(CommentTasks.class);
+        var answer = mock(PublicCommentAnswer.class);
+        var worker = new CommentTaskWorker(tasks, answer);
+        var first = job(1L);
+        var second = new CommentTasks.Job(first.taskId(), first.generation() + 1, 2, first.postId(),
+                first.triggerId(), first.rootId(), first.question(), first.parent(), first.root(), first.trail());
+        when(answer.answer(first.postId(), first.question(), first.trail()))
+                .thenThrow(new IllegalStateException(new java.net.ConnectException("mock connection failure")));
+
+        try {
+            worker.run(first);
+            worker.run(second);
+            verify(tasks).fail(first);
+            verify(tasks).failPermanently(second);
             verifyNoMoreInteractions(tasks);
         } finally {
             worker.stop();
@@ -142,7 +164,7 @@ class CommentTaskWorkerTest {
                 assertEquals(1L, meters.get("zhiguang.ai.requests")
                         .tags("entry", "public_comment", "outcome", outcome).timer().count());
             }
-            verify(tasks).fail(job);
+            verify(tasks).failPermanently(job);
             verify(tasks).succeed(eq(nextLease), any());
         }
     }

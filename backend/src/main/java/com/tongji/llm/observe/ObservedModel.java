@@ -25,7 +25,9 @@ public record ObservedModel(ChatModel delegate, String route) implements ChatMod
             var trace = AiTrace.from(ctx);
             if (!trace.enabled()) return delegate.stream(prompt);
             // DeepSeek 1.0.3 sends once per stream subscription. ModelStream's retry subscribes afresh.
-            var call = trace.call(ctx.getOrDefault(AiTrace.PHASE, "draft"), route, model(prompt));
+            String phase = ctx.getOrDefault(AiTrace.PHASE, trace.syncPhase());
+            if (trace.governed()) return trace.guard(prompt, phase, route, () -> delegate.stream(prompt));
+            var call = trace.call(phase, route, model(prompt));
             return Flux.defer(() -> delegate.stream(prompt))
                     .doOnNext(call::observe)
                     .doOnError(error -> call.end(AiTrace.cause(error)))

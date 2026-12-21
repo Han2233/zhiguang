@@ -1,6 +1,8 @@
 package com.tongji.llm.observe;
 
 import com.tongji.llm.dispatch.AiDispatch;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -78,6 +80,21 @@ public final class AiTrace {
     public static AiTrace from(ContextView context) { return context.getOrDefault(AiTrace.class, OFF); }
     public static Context review(Context context) { return context.put(PHASE, "review"); }
     public boolean enabled() { return sink != null; }
+    private AiPolicy.Operation protection;
+    void protect(AiPolicy policy) { protection = policy.begin(); }
+    public boolean governed() { return protection != null; }
+    public void lease(int attempt, int maxAttempts) {
+        if (governed()) protection.lease(attempt, maxAttempts);
+    }
+    public long remainingMs(long maximum) { return governed() ? protection.remainingMs(maximum) : maximum; }
+    public boolean routeSummaries() { return governed() && protection.routeSummaries(); }
+    public <T> Flux<T> deadline(Flux<T> source) { return governed() ? protection.deadline(source) : source; }
+
+    Flux<ChatResponse> guard(Prompt prompt,
+            String phase, String route, Supplier<Flux<ChatResponse>> send) {
+        return protection.guard(this, pricing, prompt, phase, route, send);
+    }
+
     String id() { return id; }
     boolean streaming() { return streaming; }
     String syncPhase() { return syncPhase; }
@@ -106,6 +123,10 @@ public final class AiTrace {
             if ("length".equals(finish) || "filtered".equals(finish)) return false;
         }
         return true;
+    }
+
+    public synchronized boolean receivedText() {
+        return calls.stream().anyMatch(call -> call.snapshot(System.nanoTime()).firstMs() != null);
     }
 
     public synchronized void cache(String event) {
@@ -155,8 +176,9 @@ public final class AiTrace {
     public void failed(Throwable error) { outcome("error", cause(error)); }
     public void fallback(Throwable error) { outcome("fallback", cause(error)); }
 
-    static String cause(Throwable error) {
+    public static String cause(Throwable error) {
         for (int i = 0; i < 8 && error != null; i++, error = error.getCause()) {
+            if (error instanceof AiPolicy.Blocked blocked) return blocked.reason();
             if (error instanceof AiDispatch.Busy busy) return busy.reason();
             if (error instanceof IllegalStateException) {
                 // Match only fixed application failures. Never export exception messages.

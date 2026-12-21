@@ -44,6 +44,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
   const savedId = !restored && owner ? location.state?.savedChatId : undefined;
   const [draft, setDraft] = useState(restored?.question ?? initialQuestion);
   const [bookmark, setBookmark] = useState<Bookmark | null>(null);
+  const [retrieved, setRetrieved] = useState<{ count: number; titles: string[] }>();
   const [turns, setTurns] = useState<SearchTurn[]>([]);
   const [active, setActive] = useState<(SearchTurn & { pendingText?: string; overview?: boolean }) | null>(null);
   const [checking, setChecking] = useState(!!restored || !!savedId);
@@ -208,6 +209,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     setRetryRestore(false);
     discardOpenCitation();
     setTurns([]);
+    setRetrieved(undefined);
     setBookmark(null);
     setNotice(message);
   }
@@ -275,6 +277,7 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
     const timing = startAiTiming("search");
     let turn: SearchTurn = { id: (turns.at(-1)?.id ?? 0) + 1, question, sources: [], claims: [] };
     let pendingText = "";
+    setRetrieved(undefined);
     followLatest.current = true;
     setActive({ ...turn, question: expand ? "总结最多前 100 篇" : question, overview: isOverview });
     setStatus(expand ? "正在收集搜索结果…" : "正在查找相关原文…");
@@ -351,7 +354,12 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
       controller.abort();
       const failure = error instanceof SearchAnswerError ? error : new SearchAnswerError("连接中断，请重新提问。");
       if (failure.invalidatesContext) invalidate(failure.message);
-      else setNotice(failure.message);
+      else {
+        setNotice(failure.message);
+        if (failure.retainSources && turn.sources.length) {
+          setRetrieved({ count: turn.sources.length, titles: turn.sources.slice(0, 3).map(source => source.title) });
+        }
+      }
       setNeedsLogin(failure.needsLogin);
       if (!isOverview) {
         setDraft(current => current || question);
@@ -446,6 +454,9 @@ export default function SearchAssistantPanel({ accessToken, owner, selected, onR
       </div>
       {waiting && <p className={styles.notice} role="status">正在核对原文…</p>}
       {notice && <p className={styles.notice} role="alert">{notice}</p>}
+      {notice && retrieved && <p className={styles.notice}>
+        已检索 {retrieved.count} 篇 · {retrieved.titles.join("、")}{retrieved.count > retrieved.titles.length && "等"}
+      </p>}
 
       {(retryRestore || unverifiedContext) && <button className={styles.overview} type="button"
         onClick={() => {

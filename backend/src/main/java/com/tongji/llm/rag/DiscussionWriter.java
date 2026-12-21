@@ -178,6 +178,7 @@ public class DiscussionWriter {
                     .map(raw -> trace.time("verify", () -> verify(raw, byId, refs)))
                     .timeout(TIMEOUT)
                     .flatMap(verified -> reviewTimes(generator, verified, deadlineNanos))
+                    .flux().transform(trace::deadline).singleOrEmpty()
                     .contextWrite(trace::attach).contextWrite(AiDispatch::attach)
                     .blockOptional().orElseGet(List::of);
             if (points.isEmpty()) trace.outcome("fallback", "invalid_answer");

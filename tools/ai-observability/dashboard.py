@@ -13,6 +13,9 @@ LABELS = {
     'invalid_request': '请求参数无效', 'source_changed': '来源已变更或不可读',
     'invalid_answer': '未通过答案校验', 'output_limit': '达到输出上限',
     'connection': '连接失败', 'timeout': '超时', 'rate_limit': '限流',
+    'first_text_timeout': '模型首段超时', 'stream_timeout': '输出中断超时', 'deadline': '请求已到时限',
+    'circuit_open': '模型暂时熔断', 'budget_exhausted': '达到生成预算', 'call_limit': '达到调用上限',
+    'price_unknown': '模型费率未知', 'quick': '快速', 'low': '轻量', 'default': '默认',
     'processing': '处理失败', 'downstream': '接收端取消',
 }
 STEPS = {'queueMs':'排队', 'cache_waitMs':'等待缓存结果', 'retrievalMs':'检索', 'readMs':'读原文', 'evidenceMs':'选证据',

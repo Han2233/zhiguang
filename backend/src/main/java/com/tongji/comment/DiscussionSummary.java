@@ -39,7 +39,10 @@ class DiscussionSummary {
 
     private record Cached(Snapshot snapshot, Result result, boolean cacheable) {}
 
-    record Result(long total, int sampled, String generatedAt, String mode, List<Point> points) {}
+    record Result(long total, int sampled, String generatedAt, String mode, List<Point> points) {
+        @com.fasterxml.jackson.annotation.JsonProperty("degraded")
+        public boolean degraded() { return sampled > 1 && "quotes".equals(mode); }
+    }
 
     Result summarize(long postId) {
         if (dispatch == null) return load(postId);
@@ -106,7 +109,7 @@ class DiscussionSummary {
 
     private static Cached await(CompletableFuture<Cached> existing) {
         try {
-            return existing.get(45, TimeUnit.SECONDS);
+            return existing.get(AiTrace.current().remainingMs(45_000L), TimeUnit.MILLISECONDS);
         } catch (TimeoutException timeout) {
             AiTrace.current().outcome("busy", "cache_timeout");
             throw new CommentStore.Problem(HttpStatus.SERVICE_UNAVAILABLE, "评论总结还在生成，请稍后再试。");

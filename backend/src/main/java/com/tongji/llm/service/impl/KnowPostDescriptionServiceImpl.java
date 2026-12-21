@@ -51,9 +51,13 @@ public class KnowPostDescriptionServiceImpl implements KnowPostDescriptionServic
                 String system = attempt == 0 ? SYSTEM : SYSTEM + """
                         上一次的格式、长度或原文摘录未通过检查。重新生成，控制在 40 字内，仔细核对 evidence 是否逐字出现在原文中。
                         """;
-                String result = chatClient.prompt().system(system).user(user)
-                        .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(1536).build())
-                        .call().content();
+                var request = chatClient.prompt().system(system).user(user)
+                        .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(1536).build());
+                // One observable send per subscription. Avoid implicit synchronous HTTP retries.
+                String result = trace.governed()
+                        ? request.stream().content().transform(trace::deadline).collectList().map(parts -> String.join("", parts))
+                                .contextWrite(trace::attach).contextWrite(AiDispatch::attach).block()
+                        : request.call().content();
                 String checked = trace.time("verify", () -> verifiedDescription(result, article));
                 if (checked != null) return checked;
             }

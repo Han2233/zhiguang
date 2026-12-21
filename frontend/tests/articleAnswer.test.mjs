@@ -165,3 +165,26 @@ test("reader keeps safe throttle messages distinct from model failure", () => {
   assert.equal(answerError(0, text).message, text);
   assert.doesNotMatch(answerError(0, "provider detail").message, /provider detail/);
 });
+
+test("a safe timeout after a discarded draft fails without completing the answer", async () => {
+  const text = "知光这次有点慢，请稍后再试。";
+  const received = [];
+  const wireText = [{ type: "delta", text: "未完成的草稿" }, { type: "discard" }, { type: "error", text }]
+    .map(frame).join("");
+  await assert.rejects(readArticleAnswer(wire(wireText), article, event => received.push(event.type)),
+    error => error.message === text);
+  assert.deepEqual(received, ["delta", "discard"]);
+});
+
+test("verified excerpts are a separate fallback and cannot mix with drafts or claims", async () => {
+  const excerpt = { ...claim, type: "excerpt", text: "原文摘录" };
+  assert.deepEqual(await events([progress, excerpt, excerpt, done].map(frame).join("")), [
+    progress, excerpt, excerpt, done
+  ]);
+  for (const invalid of [
+    [excerpt, claim], [claim, excerpt], [{ type: "delta", text: "起草" }, excerpt],
+    [excerpt, excerpt, excerpt], [{ ...excerpt, quote: "原文没有这句" }]
+  ]) {
+    await assert.rejects(events([...invalid, done].map(frame).join("")), /完整核对/);
+  }
+});

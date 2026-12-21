@@ -2,6 +2,7 @@ package com.tongji.llm.rag;
 
 import com.tongji.llm.dispatch.AiDispatch;
 import com.tongji.llm.observe.AiTrace;
+import com.tongji.llm.observe.AiPolicy;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tongji.comment.PrivateCommentSource;
@@ -163,10 +164,14 @@ public class RagQueryService {
                     .concatWith(Flux.defer(() -> prepare(id, question.strip(), pageSha, topK, budget, streamText, history.relevant(question), focus, trace))
                             .subscribeOn(Schedulers.boundedElastic()))
                     .concatWithValues(ReadingEvent.message("done", null))
+                    .transform(trace::deadline)
                     .timeout(Duration.ofSeconds(40))
                     .onErrorResume(failure -> {
                         if (failure instanceof AiDispatch.Busy busy) return Flux.error(busy);
                         trace.failed(failure);
+                        if (failure instanceof AiPolicy.Blocked blocked) {
+                            return Flux.just(ReadingEvent.message("error", blocked.getMessage()));
+                        }
                         if (failure instanceof SourceChanged) trace.outcome("error", "source_changed");
                         if (failure instanceof FocusUnavailable unavailable) {
                             trace.outcome("error", "focus_unavailable");
@@ -200,20 +205,64 @@ public class RagQueryService {
         boolean longArticle = body.length() > 8000;
         // The generic answer API accepts caller-selected limits. Only the fixed reader presets
         // with a verified page fingerprint and no conversation/focus may use a public digest.
-        var key = cacheEnabled && budget == READER_BUDGET && pageSha != null && focus == null
+        var key = budget == READER_BUDGET && pageSha != null && focus == null
                 && history.questions().isEmpty() && history.answers().isEmpty()
                 ? PublicReadingSummaries.key(source.version(), sha, model, longArticle, reviewLong, question) : null;
         trace.elapsed("retrieval", retrievalStart);
-        if (key == null) {
+        boolean routed = key != null && trace.routeSummaries();
+        Runnable verify = () -> trace.run("verify", () -> checkCurrent(source));
+        java.util.function.Supplier<Flux<ReadingEvent>> generate =
+                () -> generate(source, body, question, topK, budget, streamText, history, focus, trace, routed);
+        Flux<ReadingEvent> answer;
+        if (key == null || !cacheEnabled) {
             trace.cache("bypass");
-            return generate(source, body, question, topK, budget, streamText, history, focus, trace);
+            answer = Flux.defer(generate);
+        } else {
+            answer = summaries.read(key, trace, verify, generate);
         }
-        return summaries.read(key, trace, () -> trace.run("verify", () -> checkCurrent(source)),
-                () -> generate(source, body, question, topK, budget, streamText, history, null, trace));
+        if (key == null || !trace.governed()) return answer;
+        // Outside singleflight: every reader checks their own source. Never publish an excerpt as a summary.
+        var emitted = new java.util.concurrent.atomic.AtomicBoolean();
+        return answer.doOnNext(event -> {
+            if (!"progress".equals(event.type())) emitted.set(true);
+        }).onErrorResume(error -> {
+            if (emitted.get() || !canQuote(error)) return Flux.error(error);
+            return Flux.defer(() -> {
+                var excerpts = excerpts(body);
+                if (excerpts.isEmpty()) return Flux.error(error);
+                trace.fallback(error);
+                return Flux.fromIterable(excerpts).doOnNext(event -> verify.run()).doOnComplete(verify);
+            }).subscribeOn(Schedulers.boundedElastic());
+        });
+    }
+
+    private static boolean canQuote(Throwable failure) {
+        return switch (AiTrace.cause(failure)) {
+            case "first_text_timeout", "stream_timeout", "circuit_open", "price_unknown", "budget_exhausted",
+                    "call_limit", "connection", "upstream_5xx", "rate_limit", "auth", "tls", "timeout" -> true;
+            default -> false;
+        };
+    }
+
+    private static List<ReadingEvent> excerpts(String body) {
+        var events = new ArrayList<ReadingEvent>();
+        for (var passage : ReadingPassage.split(body)) {
+            for (var span : EvidenceSpans.split(passage)) {
+                String text = span.text().strip();
+                if (text.startsWith("#") || text.startsWith("![") || text.contains("://")
+                        || text.startsWith("版权") || text.startsWith("转载")) continue;
+                var quote = span.cite("原文摘录", text);
+                if (quote == null) continue;
+                events.add(new ReadingEvent("excerpt", quote.text(), quote.quote(), quote.line(), quote.endLine()));
+                if (events.size() == 2) return events;
+            }
+        }
+        return events;
     }
 
     private Flux<ReadingEvent> generate(KnowPostSource source, String body, String question, int topK, Budget budget,
-                                        boolean streamText, DialogueMemory history, ReadingFocus focus, AiTrace trace) {
+                                        boolean streamText, DialogueMemory history, ReadingFocus focus, AiTrace trace,
+                                        boolean routed) {
         long retrievalStart = System.nanoTime();
         long id = source.id();
         var comment = focus instanceof ReadingFocus.Comment target ? currentComment(id, target.id()) : null;
@@ -322,13 +371,15 @@ public class RagQueryService {
         boolean local = focus instanceof ReadingFocus.Selection || focus == null && !longArticle;
         boolean detailedSelection = focus instanceof ReadingFocus.Selection
                 && !ReadingFocus.Selection.asksForExplanation(question);
-        ChatClient generator = local && READER_BUDGET.equals(budget)
+        ChatClient generator = routed && focusedClient != null ? focusedClient
+                : local && READER_BUDGET.equals(budget)
                 ? FocusedChat.route(chatClient, balancedClient, focusedClient,
                         history.questions().size(), requireSources, detailedSelection)
                 : chatClient;
         boolean reviewAnswer = reviewLong && longArticle && focus == null && !independent && READER_BUDGET.equals(budget);
         int maxTokens = summary != null ? budget.longOverview() : reviewAnswer ? LONG_QA_TOKENS : budget.standard();
-        String instructions = system + history.instructions(!requireSources);
+        String instructions = system + history.instructions(!requireSources)
+                + (routed ? "不要把转载来源、版权和许可声明作为文章要点。" : "");
         Flux<String> tokens = ModelStream.start(() -> generator.prompt().system(instructions).user(prompt)
                 .options(DeepSeekChatOptions.builder().model(model).temperature(0.2)
                         .maxTokens(maxTokens).build())
@@ -337,7 +388,7 @@ public class RagQueryService {
         Flux<ReadingEvent> result;
         if (reviewAnswer) {
             result = decoder.decode(tokens, false, !requireSources).collectList()
-                    .flatMapMany(events -> review(question, history, events, streamText, verify));
+                    .flatMapMany(events -> review(question, history, events, streamText, verify, routed));
         } else {
             result = decoder.decode(ClaimLines.modelFrames(tokens, streamText), streamText, !requireSources);
         }
@@ -357,7 +408,7 @@ public class RagQueryService {
     }
 
     private Flux<ReadingEvent> review(String question, DialogueMemory history, List<ReadingEvent> events,
-                                      boolean streamText, Runnable verify) {
+                                      boolean streamText, Runnable verify, boolean routed) {
         if (events.isEmpty() || events.stream().anyMatch(e -> !"claim".equals(e.type()))) {
             return Flux.fromIterable(events);
         }
@@ -378,7 +429,8 @@ public class RagQueryService {
                 .then(Mono.fromCallable(() -> json.writeValueAsString(input)))
                 .flatMapMany(payload -> {
                     // Review shares its output allowance with reasoning. Keep the three-claim and timeout limits.
-                    var tokens = chatClient.prompt().system(REVIEW_READING + history.instructions(false)).user(payload)
+                    var reviewer = routed && balancedClient != null ? balancedClient : chatClient;
+                    var tokens = reviewer.prompt().system(REVIEW_READING + history.instructions(false)).user(payload)
                             .options(DeepSeekChatOptions.builder().model(model).temperature(0.0).maxTokens(LONG_QA_TOKENS).build())
                             .stream().content().contextWrite(AiTrace::review);
                     return new ReadingClaims(json, passages).decode(ClaimLines.modelFrames(tokens, streamText), streamText);

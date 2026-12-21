@@ -111,6 +111,23 @@ class AiTraceTest {
         assertNull(blank.getHeader("X-AI-Request-Id"));
     }
 
+    @Test void turningOffExportDoesNotDisableAdmissionForReadersWritersOrJobs() throws Exception {
+        var registry = new SimpleMeterRegistry();
+        var filter = new AiObservations(registry, false, Set.of());
+        var settings = new AiPolicySettings();
+        settings.setLedger("");
+        org.springframework.test.util.ReflectionTestUtils.setField(filter, "policy", new AiPolicy(settings));
+        for (var path : List.of("assistant/answers", "knowposts/description/suggest",
+                "knowposts/17/qa/answer", "knowposts/17/comments/summary", "knowposts/17/qa/stream")) {
+            var request = new MockHttpServletRequest(path.endsWith("/stream") ? "GET" : "POST", "/api/v1/" + path);
+            var response = new MockHttpServletResponse();
+            filter.doFilter(request, response, (req, res) -> assertTrue(AiTrace.current().governed()));
+            assertNull(response.getHeader("X-AI-Request-Id"));
+        }
+        assertTrue(filter.job(1, 1, 0).governed());
+        assertTrue(registry.getMeters().isEmpty());
+    }
+
     @Test void cachedResultsCostNothingAndFailuresAreSafeEvenIfExporterFails() throws Exception {
         trace.time("retrieval", () -> "private data");
         trace.fallback(new java.net.ConnectException("private url"));

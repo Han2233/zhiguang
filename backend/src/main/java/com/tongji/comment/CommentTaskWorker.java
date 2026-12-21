@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -72,23 +73,45 @@ class CommentTaskWorker {
     void run(CommentTasks.Job job) {
         AiTrace trace = observations == null ? AiTrace.current() :
                 observations.job(job.taskId(), job.generation(), job.readyAt());
+        trace.lease(job.attempt(), CommentTasks.MAX_ATTEMPTS);
         try (var ignored = trace.bind()) {
+            boolean generated = false;
             try {
                 var result = answer.answer(job.postId(), job.question(), job.trail());
+                generated = true;
                 trace.run("publish", () -> tasks.succeed(job, result));
             } catch (RuntimeException failure) {
                 if (failure instanceof AiDispatch.Busy busy) trace.outcome("busy", busy.reason());
                 else trace.failed(failure);
                 log.warn("Comment task {} failed ({})", job.taskId(), failure.getClass().getSimpleName());
-                trace.run("record_failure", () -> tasks.fail(job));
-                if (!pool.isShutdown()) {
-                    pool.schedule(this::wake, 5, TimeUnit.SECONDS);
-                    pool.schedule(this::wake, 16, TimeUnit.SECONDS);
-                }
+                boolean retry = !generated && job.attempt() == 1 && !trace.receivedText()
+                        && transientProviderFailure(failure)
+                        && (job.readyAt() == 0 || System.currentTimeMillis() - job.readyAt() < 60_000L);
+                trace.run("record_failure", () -> {
+                    if (retry) tasks.fail(job);
+                    else tasks.failPermanently(job);
+                });
+                if (retry && !pool.isShutdown()) pool.schedule(this::wake, 5, TimeUnit.SECONDS);
             }
         } finally {
             trace.finish();
         }
+    }
+
+    private static boolean transientProviderFailure(Throwable failure) {
+        for (int i = 0; failure != null && i < 6; i++, failure = failure.getCause()) {
+            if (failure instanceof WebClientResponseException http) {
+                int status = http.getStatusCode().value();
+                return (status == 502 || status == 503)
+                        && !http.getHeaders().containsKey("Retry-After");
+            }
+            if (failure instanceof java.net.ConnectException) return true;
+            if (failure instanceof javax.net.ssl.SSLHandshakeException handshake) {
+                return handshake.getCause() == null
+                        && "Remote host terminated the handshake".equals(handshake.getMessage());
+            }
+        }
+        return false;
     }
 
     @PreDestroy

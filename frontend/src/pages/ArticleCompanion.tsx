@@ -3,7 +3,7 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type
 import { CreateIcon } from "@/components/icons/Icon";
 import { ApiError, getBaseUrl } from "@/services/apiClient";
 import { computeSha256 } from "@/services/knowpostService";
-import { answerError, ArticleAnswerError, readArticleAnswer, type ArticleClaim, type ArticleAnswerEvent } from "@/services/articleAnswer";
+import { answerError, ArticleAnswerError, readArticleAnswer, type ArticleExcerpt, type ArticleClaim, type ArticleAnswerEvent } from "@/services/articleAnswer";
 import { retryableContextCheck } from "@/services/chatVerification";
 import { ChatBookmark } from "./ChatBookmark";
 import { chatMessage, openChat } from "@/services/chatArchive";
@@ -32,8 +32,9 @@ type Answer = {
   focus?: Attachment;
   id: number;
   question: string;
-  phase: "loading" | "done" | "error" | "stopped";
+  phase: "loading" | "done" | "error" | "stopped" | "excerpt";
   claims: (ArticleClaim & { preview: string })[];
+  excerpts?: ArticleExcerpt[];
   message: string;
   refresh?: boolean;
   insufficient?: boolean;
@@ -295,7 +296,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
       timing.response(response);
       if (!response.ok) {
         const data = await response.json().catch(() => null);
-        throw answerError(response.status, data?.message);
+        throw answerError(response.status, data?.message, data?.code);
       }
       if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get("content-type") || "")) {
         throw answerError(0, null);
@@ -318,7 +319,8 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
             case "discard": return { ...previous, pendingText: undefined };
             case "insufficient": return { ...previous, pendingText: undefined, message: event.text, insufficient: true };
             case "explanation": return { ...previous, pendingText: undefined, explanation: event.text, message: "" };
-            case "done": return { ...previous, phase: "done", pendingText: undefined, message: previous.insufficient ? previous.message : "" };
+            case "excerpt": return { ...previous, excerpts: [...(previous.excerpts ?? []), event], pendingText: undefined, message: "" };
+            case "done": return { ...previous, phase: previous.excerpts?.length ? "excerpt" : "done", pendingText: undefined, message: previous.insufficient ? previous.message : "" };
           }
         });
       });
@@ -352,7 +354,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
     controller.current = null;
     forgetSource();
     setCited(null);
-    setAnswer(previous => previous && { ...previous, phase: "stopped", claims: [], pendingText: undefined, insufficient: undefined, explanation: undefined, message: "已停止回答。" });
+    setAnswer(previous => previous && { ...previous, phase: "stopped", claims: [], excerpts: undefined, pendingText: undefined, insufficient: undefined, explanation: undefined, message: "已停止回答。" });
   }
 
   function newChat() {
@@ -384,7 +386,7 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
           </button>
           <ChatBookmark accessToken={accessToken} postId={id} bookmark={bookmark} setBookmark={setBookmark}
             count={history.length + (answer?.phase === "done" ? 1 : 0)} disabled={loading || opening}
-            snapshot={() => readingChat(sourceHash.current, turns, articleTitle)} />
+            snapshot={() => readingChat(sourceHash.current, turns.filter(turn => turn.phase === "done"), articleTitle)} />
           {turns.length > 0 && <button type="button" aria-label="新对话" title="新对话" onClick={newChat}>
             <CreateIcon width={18} height={18} aria-hidden />
           </button>}
@@ -398,8 +400,8 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
           const citations = numberCitations({
             claims: turn.claims.map(claim => ({ text: claim.text, citations: [claim] }))
           });
-          const waiting = turn.phase === "loading" && !turn.insufficient && !turn.explanation;
-          const message = waiting ? "" : turn.message || (turn.claims.length || turn.explanation ? "" : "这次没能核对清楚。");
+          const waiting = turn.phase === "loading" && !turn.excerpts?.length && !turn.insufficient && !turn.explanation;
+          const message = waiting ? "" : turn.message || (turn.claims.length || turn.excerpts?.length || turn.explanation ? "" : "这次没能核对清楚。");
           return (
             <ChatExchange key={turn.id} question={turn.question} {...citations}
               questionContext={turn.focus && !sameFocus(turn.focus, turns[position - 1]?.focus) &&
@@ -408,9 +410,16 @@ export default function ArticleCompanion({ actions, revealComment, accessToken, 
               progress={waiting ? turn.message || "正在核对原句…" : undefined}
               selectedIndex={cited?.turnId === turn.id ? cited.index : null}
               onOpen={(claim, index, button) => showSource(turn.id, claim, index, button)}>
+              {!!turn.excerpts?.length && <>
+                <p role="status">原文摘录</p>
+                {turn.excerpts.map((excerpt, index) => <button className={styles.retry} type="button"
+                  key={index} onClick={event => showSource(turn.id, excerpt, index + 1, event.currentTarget)}>
+                  {excerpt.quote}
+                </button>)}
+              </>}
               {turn.explanation && <p>{turn.explanation}</p>}
               {message && <p role={turn.phase === "error" ? "alert" : "status"}>{message}</p>}
-              {(turn.phase === "error" || turn.phase === "stopped") &&
+              {(turn.phase === "error" || turn.phase === "stopped" || turn.phase === "excerpt") &&
                 <button className={styles.retry} type="button"
                   onClick={() => turn.refresh ? reload(turn.question) : void ask(turn.question, turn.focus)}>
                   {turn.refresh ? "重新载入正文" : "再试一次"}

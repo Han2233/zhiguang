@@ -32,6 +32,7 @@ export type DiscussionDigest = {
   sampled: number;
   generatedAt: string;
   mode: "summary" | "quotes" | "empty";
+  degraded?: boolean;
   points: { kind: "author" | "reader" | "question" | "contrast"; text: string; sources: DiscussionSource[] }[];
 };
 export type CommentDraft = { body: string; parentId?: string; requestId: string; askAssistant?: true };

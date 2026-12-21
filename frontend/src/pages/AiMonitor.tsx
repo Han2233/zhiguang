@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Select from "@/components/common/Select";
 import { ChevronIcon, RefreshIcon } from "@/components/icons/Icon";
 import { canMonitor, duration, formatCost, totalUsage, watchMonitor } from "@/services/aiMonitor";
-import type { DispatchSnapshot, MonitorRow, Snapshot } from "@/services/aiMonitor";
+import type { DispatchSnapshot, MonitorRow, ProtectionSnapshot, Snapshot } from "@/services/aiMonitor";
 import styles from "./AiMonitor.module.css";
 
 const ranges = [
@@ -26,6 +26,8 @@ const labels: Record<string, string> = {
   invalid_answer: "答案未通过核验", source_changed: "来源已更新或不可读", focus_unavailable: "引用已失效",
   admission: "并发已满或有重复请求", account_busy: "账号并发已满", guest_busy: "访客并发已满",
   queue_full: "队列已满", cache_timeout: "等待共享结果超时", queue_timeout: "排队超时", model_queue_timeout: "模型排队超时",
+  first_text_timeout: "模型首段超时", stream_timeout: "输出中断超时", deadline: "请求已到时限",
+  circuit_open: "模型暂时熔断", budget_exhausted: "达到生成预算", call_limit: "达到调用上限", price_unknown: "模型费率未知",
   global_limit: "达到全站限额", downstream: "接收端已取消",
   upstream_5xx: "上游服务异常", insufficient: "依据不足", length: "输出截断", context_expired: "上下文已过期"
 };
@@ -165,7 +167,14 @@ function Metrics({ data }: { data: Snapshot }) {
   );
 }
 
-function DispatchStatus({ dispatch, cache }: { dispatch: DispatchSnapshot; cache?: Record<string, number> }) {
+const protectionState = { closed: "正常", open: "熔断中", half_open: "恢复试探" } as const;
+const budgetMoney = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY", maximumFractionDigits: 4 });
+
+function DispatchStatus({ dispatch, cache, protection }: {
+  dispatch: DispatchSnapshot;
+  cache?: Record<string, number>;
+  protection?: ProtectionSnapshot | null;
+}) {
   const loads = [
     { label: "处理中", used: dispatch.running, limit: dispatch.capacity },
     { label: "排队", used: dispatch.waiting, limit: dispatch.queueCapacity },
@@ -192,6 +201,13 @@ function DispatchStatus({ dispatch, cache }: { dispatch: DispatchSnapshot; cache
         <span>超时 <b>{count(dispatch.timedOut)}</b></span>
         <span>限流 <b>{count(dispatch.throttled)}</b></span>
       </div>
+      {protection && <div className={styles.dispatchDetail} aria-label="模型保护与今日预算">
+        <span>模型保护 <b>{protectionState[protection.state]}</b></span>
+        <span>今日预算已用 <b>{budgetMoney.format(protection.spentCny)} / {budgetMoney.format(protection.dailyCny)}</b></span>
+        <span>已预留 <b>{budgetMoney.format(protection.reservedCny)}</b></span>
+        <span>拦截 <b>{count(protection.blocked)}</b></span>
+        {!!protection.unknown && <span>缺用量按预留计 <b>{count(protection.unknown)}</b> 次</span>}
+      </div>}
       <CacheActivity cache={cache} aggregate />
     </details>
   );
@@ -232,7 +248,7 @@ export default function AiMonitor({ token, onDenied }: { token: string; onDenied
         </div>
       </div>
       {failed && <p className={styles.alert} role="alert">更新失败，正在重试…</p>}
-      {data?.dispatch && !failed && <DispatchStatus dispatch={data.dispatch} cache={data.cache} />}
+      {data?.dispatch && !failed && <DispatchStatus dispatch={data.dispatch} cache={data.cache} protection={data.protection} />}
       {data && !data.dispatch && !failed && <CacheActivity cache={data.cache} aggregate />}
       {data && <Metrics data={data} />}
     </section>

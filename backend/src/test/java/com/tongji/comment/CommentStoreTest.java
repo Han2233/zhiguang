@@ -347,13 +347,32 @@ class CommentStoreTest {
     }
 
     @Test
+    void expiredTaskWindowEndsBeforeAnotherLeaseAndAllowsOneUserRetry() {
+        Comment root = store.create(POST, 1L, new Write("问题", null, key(), true));
+        var first = tasks.claim();
+        jdbc.update("UPDATE knowpost_comment_task SET ready_at_ms = 0, lease_until_ms = 1 WHERE id = ?", first.taskId());
+        assertNull(tasks.claim());
+        tasks.succeed(first, answer(POST));
+        assertNull(store.locate(POST, id(root), 1L).assistantReply());
+        assertEquals("failed", store.locate(POST, id(root), 1L).target().assistantStatus());
+        store.retry(POST, id(root), 1L);
+        var manual = tasks.claim();
+        assertEquals(1, manual.attempt());
+        tasks.failPermanently(manual);
+        assertFalse(tasks.hasReadyJob());
+        assertEquals("failed", store.locate(POST, id(root), 1L).target().assistantStatus());
+        assertStatus(HttpStatus.CONFLICT, () -> store.retry(POST, id(root), 1L));
+    }
+
+    @Test
     void retriesExhaustAutomaticallyAndOnlyTheRequesterCanRequeue() {
         Comment root = store.create(POST, 1L, new Write("问题", null, key(), true));
         for (int i = 1; i <= 3; i++) {
             var job = tasks.claim();
             assertEquals(i, job.attempt());
             tasks.fail(job);
-            jdbc.update("UPDATE knowpost_comment_task SET ready_at_ms = 0 WHERE id = ?", job.taskId());
+            jdbc.update("UPDATE knowpost_comment_task SET ready_at_ms = ? WHERE id = ?",
+                    System.currentTimeMillis() - 1, job.taskId());
         }
         assertEquals("failed", store.locate(POST, id(root), 1L).target().assistantStatus());
         assertStatus(HttpStatus.NOT_FOUND, () -> store.retry(POST, id(root), 2L));

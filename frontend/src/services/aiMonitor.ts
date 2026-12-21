@@ -16,11 +16,20 @@ export type DispatchSnapshot = {
   models: number; modelCapacity: number; modelWaiting: number;
   rejected: number; timedOut: number; throttled: number;
 };
+export type ProtectionSnapshot = {
+  state: "closed" | "open" | "half_open";
+  reservedCny: number;
+  spentCny: number;
+  dailyCny: number;
+  blocked: number;
+  unknown: number;
+};
 export type Snapshot = {
   asOf: number; active: number; requests: number; truncated: boolean; errors: number;
   calls: number; tokens: number; missingUsage: number; costCny: number; missingCost: number;
   firstTextP50?: number | null; totalP95?: number | null; recent: MonitorRow[];
   dispatch?: DispatchSnapshot | null;
+  protection?: ProtectionSnapshot | null;
   cache?: Record<string, number>;
 };
 

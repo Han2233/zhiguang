@@ -131,3 +131,14 @@ test("busy events explain the account limit without displaying arbitrary provide
   await assert.rejects(read([{ type: "error", code: "BUSY", text: "provider detail" }]),
     error => error instanceof SearchAnswerError && !error.message.includes("provider detail"));
 });
+
+test("only checked temporary SSE failures can retain previously retrieved titles", async () => {
+  for (const code of ["FIRST_TEXT_TIMEOUT", "stream_timeout", "CIRCUIT_OPEN", "budget_exhausted"]) {
+    await assert.rejects(read([sources, { type: "error", code, text: "provider detail" }]),
+      error => error instanceof SearchAnswerError && error.retainSources && !error.message.includes("provider detail"));
+  }
+  for (const code of ["DEADLINE", "SOURCE_CHANGED", "CONTEXT_EXPIRED", "unknown"]) {
+    await assert.rejects(read([sources, { type: "error", code }]),
+      error => error instanceof SearchAnswerError && !error.retainSources);
+  }
+});

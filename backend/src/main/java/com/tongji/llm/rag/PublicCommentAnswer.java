@@ -16,6 +16,7 @@ import org.springframework.ai.deepseek.DeepSeekChatOptions;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -114,6 +115,7 @@ public class PublicCommentAnswer {
                     trace.run("verify", () -> library.verify(result.articles()));
                     return result;
                 }).subscribeOn(Schedulers.boundedElastic()))
+                .flux().transform(trace::deadline).singleOrEmpty()
                 .contextWrite(trace::attach).contextWrite(AiDispatch::attach).block(TIMEOUT);
     }
 
@@ -164,9 +166,9 @@ public class PublicCommentAnswer {
                 ? focusedClient : client;
         String instructions = SYSTEM + AssistantDialogue.SPEAKERS + AssistantDialogue.CHECKS
                 + AssistantDialogue.chatStyle(question) + format + "只输出一个 JSON 对象，必须以 { 开始，以 } 结束。";
-        return ModelStream.start(() -> generator.prompt().system(instructions).user(payload)
+        return Flux.defer(() -> generator.prompt().system(instructions).user(payload)
                 .options(DeepSeekChatOptions.builder().model(model).temperature(0.2).maxTokens(1536).build())
-                .stream().content(), () -> library.verify(rows))
+                .stream().content())
                 .collect(StringBuilder::new, (out, chunk) -> {
                     if (chunk.length() > MAX_JSON_LENGTH - out.length()) throw invalidAnswer();
                     out.append(chunk);
