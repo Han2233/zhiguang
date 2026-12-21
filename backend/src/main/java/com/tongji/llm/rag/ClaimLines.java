@@ -5,7 +5,10 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
+import com.tongji.llm.observe.AiTrace;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -61,9 +64,16 @@ final class ClaimLines<T> {
     }
 
     Flux<T> decode(Flux<String> chunks, boolean streamText, String refusal, Supplier<Flux<T>> fallback) {
-        return chunks.concatWithValues("\n")
-                .map(chunk -> accept(chunk, streamText))
-                .takeUntil(ignored -> finished())
+        return Flux.deferContextual(ctx -> {
+                    var batches = chunks.concatWithValues("\n").map(chunk -> accept(chunk, streamText));
+                    if (!AiTrace.from(ctx).governed()) return batches.takeUntil(ignored -> finished());
+                    // The provider often sends usage just after the third JSON line. Forward the
+                    // validated batch immediately, ignore additional text, and bound the tail.
+                    var stop = Sinks.empty();
+                    return batches.doOnNext(batch -> {
+                        if (finished()) stop.tryEmitEmpty();
+                    }).takeUntilOther(stop.asMono().then(Mono.delay(Duration.ofMillis(350))));
+                })
                 .concatMapIterable(batch -> batch)
                 .concatWith(Flux.defer(() -> {
                     if (!emitted.isEmpty()) return Flux.empty();
