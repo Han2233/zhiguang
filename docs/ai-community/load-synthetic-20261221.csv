@@ -1,0 +1,85 @@
+scenario,lane,extra,runs,requests,completed,queue_p95_ms,completion_p95_ms,other_outcomes
+burst-12,ALL,0,3,36,36,3244,6765,
+burst-12,ALL,2,3,36,36,2145,5330,
+burst-12,DISCUSSION,0,3,3,3,228,1594,
+burst-12,DISCUSSION,2,3,3,3,124,1560,
+burst-12,OVERVIEW,0,3,3,3,3244,6765,
+burst-12,OVERVIEW,2,3,3,3,1383,5330,
+burst-12,PUBLIC,0,3,3,3,238,2161,
+burst-12,PUBLIC,2,3,3,3,119,1656,
+burst-12,READER,0,3,19,19,2172,5091,
+burst-12,READER,2,3,19,19,1946,4978,
+burst-12,SEARCH,0,3,5,5,1571,3621,
+burst-12,SEARCH,2,3,5,5,1483,3416,
+burst-12,WRITING,0,3,3,3,238,1569,
+burst-12,WRITING,2,3,3,3,120,1606,
+burst-30,ALL,0,3,90,54,3726,6816,queue_full=36
+burst-30,ALL,2,3,90,54,4010,7675,queue_full=36
+burst-30,DISCUSSION,0,3,9,7,3168,4449,queue_full=2
+burst-30,DISCUSSION,2,3,9,6,3060,4567,queue_full=3
+burst-30,OVERVIEW,0,3,9,5,3515,6816,queue_full=4
+burst-30,OVERVIEW,2,3,9,8,4010,7675,queue_full=1
+burst-30,PUBLIC,0,3,9,4,3726,5256,queue_full=5
+burst-30,PUBLIC,2,3,9,5,7,1540,queue_full=4
+burst-30,READER,0,3,45,26,2971,4288,queue_full=19
+burst-30,READER,2,3,45,26,3274,5319,queue_full=19
+burst-30,SEARCH,0,3,9,6,1320,3180,queue_full=3
+burst-30,SEARCH,2,3,9,4,1198,3021,queue_full=5
+burst-30,WRITING,0,3,9,6,3180,4648,queue_full=3
+burst-30,WRITING,2,3,9,5,1481,3060,queue_full=4
+burst-60,ALL,0,3,180,54,3644,6279,queue_full=126
+burst-60,ALL,2,3,180,54,4009,5343,queue_full=126
+burst-60,DISCUSSION,0,3,18,6,1456,2794,queue_full=12
+burst-60,DISCUSSION,2,3,18,6,3139,4631,queue_full=12
+burst-60,OVERVIEW,0,3,18,3,2902,6416,queue_full=15
+burst-60,OVERVIEW,2,3,18,4,10,3966,queue_full=14
+burst-60,PUBLIC,0,3,18,3,3581,4862,queue_full=15
+burst-60,PUBLIC,2,3,18,8,3656,5068,queue_full=10
+burst-60,READER,0,3,90,32,3644,6279,queue_full=58
+burst-60,READER,2,3,90,26,3107,3966,queue_full=64
+burst-60,SEARCH,0,3,18,4,1321,3132,queue_full=14
+burst-60,SEARCH,2,3,18,6,1782,3797,queue_full=12
+burst-60,WRITING,0,3,18,6,2201,3802,queue_full=12
+burst-60,WRITING,2,3,18,4,3512,4969,queue_full=14
+steady-1/s,ALL,0,3,360,360,5,3482,
+steady-1/s,ALL,2,3,360,360,10,3490,
+steady-1/s,DISCUSSION,0,3,36,36,5,1554,
+steady-1/s,DISCUSSION,2,3,36,36,10,1564,
+steady-1/s,OVERVIEW,0,3,36,36,5,3683,
+steady-1/s,OVERVIEW,2,3,36,36,10,3699,
+steady-1/s,PUBLIC,0,3,36,36,6,1551,
+steady-1/s,PUBLIC,2,3,36,36,10,1559,
+steady-1/s,READER,0,3,180,180,5,3081,
+steady-1/s,READER,2,3,180,180,10,3091,
+steady-1/s,SEARCH,0,3,36,36,5,2015,
+steady-1/s,SEARCH,2,3,36,36,10,2016,
+steady-1/s,WRITING,0,3,36,36,5,1538,
+steady-1/s,WRITING,2,3,36,36,10,1536,
+steady-3/s,ALL,0,3,1080,1080,1098,4547,
+steady-3/s,ALL,2,3,1080,1080,1109,4596,
+steady-3/s,DISCUSSION,0,3,108,108,5,1550,
+steady-3/s,DISCUSSION,2,3,108,108,11,1561,
+steady-3/s,OVERVIEW,0,3,108,108,1357,5007,
+steady-3/s,OVERVIEW,2,3,108,108,1375,5022,
+steady-3/s,PUBLIC,0,3,108,108,5,1745,
+steady-3/s,PUBLIC,2,3,108,108,10,1759,
+steady-3/s,READER,0,3,540,540,34,3111,
+steady-3/s,READER,2,3,540,540,23,3117,
+steady-3/s,SEARCH,0,3,108,108,169,2226,
+steady-3/s,SEARCH,2,3,108,108,184,2244,
+steady-3/s,WRITING,0,3,108,108,163,1559,
+steady-3/s,WRITING,2,3,108,108,197,1565,
+steady-6/s,ALL,0,3,6480,3162,8465,10651,global_limit=3008 queue_full=157 queue_timeout=153
+steady-6/s,ALL,2,3,6480,3157,8449,10669,global_limit=3032 queue_full=133 queue_timeout=158
+steady-6/s,DISCUSSION,0,3,648,332,3412,4744,global_limit=301 queue_full=15
+steady-6/s,DISCUSSION,2,3,648,332,3425,5063,global_limit=303 queue_full=13
+steady-6/s,OVERVIEW,0,3,648,211,8935,12494,global_limit=304 queue_full=14 queue_timeout=119
+steady-6/s,OVERVIEW,2,3,648,213,8960,12524,global_limit=300 queue_full=15 queue_timeout=120
+steady-6/s,PUBLIC,0,3,648,330,4767,6238,global_limit=301 queue_full=17
+steady-6/s,PUBLIC,2,3,648,329,4585,6016,global_limit=302 queue_full=17
+steady-6/s,READER,0,3,3240,1658,4042,5753,global_limit=1500 queue_full=82
+steady-6/s,READER,2,3,3240,1653,2418,3934,global_limit=1522 queue_full=65
+steady-6/s,SEARCH,0,3,648,299,8905,10706,global_limit=301 queue_full=14 queue_timeout=34
+steady-6/s,SEARCH,2,3,648,296,8887,10712,global_limit=302 queue_full=12 queue_timeout=38
+steady-6/s,WRITING,0,3,648,332,3474,4958,global_limit=301 queue_full=15
+steady-6/s,WRITING,2,3,648,334,3769,5136,global_limit=303 queue_full=11
