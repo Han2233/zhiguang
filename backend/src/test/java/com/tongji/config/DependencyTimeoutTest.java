@@ -14,6 +14,14 @@ import org.springframework.boot.context.properties.source.ConfigurationPropertyS
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.io.ClassPathResource;
 
+import io.lettuce.core.ClientOptions;
+import io.lettuce.core.protocol.ProtocolVersion;
+import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import com.tongji.counter.service.OptionalCounterReads;
+
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.time.Duration;
@@ -40,6 +48,46 @@ class DependencyTimeoutTest {
         assertEquals(1500, hikari.getValidationTimeout());
         assertEquals("2500", hikari.getDataSourceProperties().getProperty("connectTimeout"));
         assertEquals("10000", hikari.getDataSourceProperties().getProperty("socketTimeout"));
+    }
+
+    @Test
+    @Timeout(8)
+    void mysqlHandshakeHasASeparateDeadlineFromPoolCheckout() throws Exception {
+        try (var stalled = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            var options = new java.util.Properties();
+            options.setProperty("connectTimeout", "800");
+            options.setProperty("socketTimeout", "350");
+            var driver = java.sql.DriverManager.getDriver("jdbc:mysql://127.0.0.1/");
+            var error = assertThrows(java.sql.SQLException.class, () -> driver.connect(
+                    "jdbc:mysql://127.0.0.1:" + stalled.getLocalPort() + "/fixture", options));
+            Throwable cause = error;
+            while (cause.getCause() != null) cause = cause.getCause();
+            assertTrue(cause instanceof java.net.SocketTimeoutException, cause.toString());
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void stalledRedisCommandCannotBlockTheNextPage() throws Exception {
+        try (var stalled = new ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))) {
+            var client = LettuceClientConfiguration.builder().commandTimeout(Duration.ofMillis(400))
+                    .clientOptions(ClientOptions.builder().protocolVersion(ProtocolVersion.RESP2)
+                            .pingBeforeActivateConnection(false).build()).build();
+            var connections = new LettuceConnectionFactory(
+                    new RedisStandaloneConfiguration("127.0.0.1", stalled.getLocalPort()), client);
+            connections.afterPropertiesSet();
+            try {
+                var redis = new StringRedisTemplate(connections);
+                var reads = new OptionalCounterReads();
+                long start = System.nanoTime();
+                assertTrue(reads.read(() -> redis.opsForValue().get("fixture")).isEmpty());
+                long elapsed = Duration.ofNanos(System.nanoTime() - start).toMillis();
+                assertTrue(elapsed >= 300 && elapsed < 4500, () -> "Unexpected delay " + elapsed);
+                assertTrue(reads.read(() -> { throw new AssertionError("another Redis call"); }).isEmpty());
+            } finally {
+                connections.destroy();
+            }
+        }
     }
 
     @Test

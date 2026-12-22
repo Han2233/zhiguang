@@ -1,0 +1,85 @@
+variant,scenario,lane,runs,sent,completed,queued_p95_ms,complete_p95_ms,other_outcomes
+baseline,burst-12,ALL,3,36,36,2273,5554,
+baseline,burst-12,DISCUSSION,3,3,3,240,1671,
+baseline,burst-12,OVERVIEW,3,3,3,1971,5554,
+baseline,burst-12,PUBLIC,3,3,3,241,1506,
+baseline,burst-12,READER,3,19,19,2273,5378,
+baseline,burst-12,SEARCH,3,5,5,1647,3573,
+baseline,burst-12,WRITING,3,3,3,249,1723,
+baseline,burst-30,ALL,3,90,54,4621,6996,queue_full=36
+baseline,burst-30,DISCUSSION,3,9,5,1357,2910,queue_full=4
+baseline,burst-30,OVERVIEW,3,9,7,3444,6996,queue_full=2
+baseline,burst-30,PUBLIC,3,9,6,3199,4957,queue_full=3
+baseline,burst-30,READER,3,45,28,4158,5142,queue_full=17
+baseline,burst-30,SEARCH,3,9,4,1026,3017,queue_full=5
+baseline,burst-30,WRITING,3,9,4,1266,3703,queue_full=5
+baseline,burst-60,ALL,3,180,54,4263,7170,queue_full=126
+baseline,burst-60,DISCUSSION,3,18,5,1432,2934,queue_full=13
+baseline,burst-60,OVERVIEW,3,18,6,3274,7170,queue_full=12
+baseline,burst-60,PUBLIC,3,18,5,4197.0,5748.0,queue_full=13
+baseline,burst-60,READER,3,90,27,3263,5109,queue_full=63
+baseline,burst-60,SEARCH,3,18,5,1190,3353,queue_full=13
+baseline,burst-60,WRITING,3,18,6,2380,4131,queue_full=12
+baseline,steady-1/s,ALL,3,360,360,5,3489,
+baseline,steady-1/s,DISCUSSION,3,36,36,5,1552,
+baseline,steady-1/s,OVERVIEW,3,36,36,5,3683,
+baseline,steady-1/s,PUBLIC,3,36,36,5,1553,
+baseline,steady-1/s,READER,3,180,180,5,3084,
+baseline,steady-1/s,SEARCH,3,36,36,5,2018,
+baseline,steady-1/s,WRITING,3,36,36,5,1535,
+baseline,steady-3/s,ALL,3,1080,1080,1099,4546,
+baseline,steady-3/s,DISCUSSION,3,108,108,5,1547,
+baseline,steady-3/s,OVERVIEW,3,108,108,1359,5012,
+baseline,steady-3/s,PUBLIC,3,108,108,5,1753,
+baseline,steady-3/s,READER,3,540,540,5,3112,
+baseline,steady-3/s,SEARCH,3,108,108,168,2222,
+baseline,steady-3/s,WRITING,3,108,108,166,1559,
+baseline,steady-6/s,ALL,3,6480,3152,8521,10707,global_limit=3030 queue_full=135 queue_timeout=163
+baseline,steady-6/s,DISCUSSION,3,648,339,3371,4897,global_limit=299 queue_full=10
+baseline,steady-6/s,OVERVIEW,3,648,219,8959,12540,global_limit=298 queue_full=16 queue_timeout=115
+baseline,steady-6/s,PUBLIC,3,648,328,4782,6401,global_limit=303 queue_full=17
+baseline,steady-6/s,READER,3,3240,1647,2457,4013,global_limit=1528 queue_full=65
+baseline,steady-6/s,SEARCH,3,648,287,8915,10707,global_limit=300 queue_full=13 queue_timeout=48
+baseline,steady-6/s,WRITING,3,648,332,3624,4962,global_limit=302 queue_full=14
+candidate,burst-12,ALL,3,36,36,2567,5208,
+candidate,burst-12,DISCUSSION,3,3,3,266,1751,
+candidate,burst-12,OVERVIEW,3,3,3,266,4440,
+candidate,burst-12,PUBLIC,3,3,3,256,1795,
+candidate,burst-12,READER,3,19,19,2272,5081,
+candidate,burst-12,SEARCH,3,5,5,1729,3728,
+candidate,burst-12,WRITING,3,3,3,265,1729,
+candidate,burst-30,ALL,3,90,54,3327,6477,queue_full=36
+candidate,burst-30,DISCUSSION,3,9,5,2284,4025,queue_full=4
+candidate,burst-30,OVERVIEW,3,9,4,3079,6477,queue_full=5
+candidate,burst-30,PUBLIC,3,9,6,3327,4752,queue_full=3
+candidate,burst-30,READER,3,45,28,3049,5277,queue_full=17
+candidate,burst-30,SEARCH,3,9,5,1190,3001,queue_full=4
+candidate,burst-30,WRITING,3,9,6,3001,4416,queue_full=3
+candidate,burst-60,ALL,3,180,54,4004,6110,queue_full=126
+candidate,burst-60,DISCUSSION,3,18,5,3054,4482,queue_full=13
+candidate,burst-60,OVERVIEW,3,18,5,1819,5300,queue_full=13
+candidate,burst-60,PUBLIC,3,18,4,4004,5405,queue_full=14
+candidate,burst-60,READER,3,90,29,3044,4105,queue_full=61
+candidate,burst-60,SEARCH,3,18,5,1668,3796,queue_full=13
+candidate,burst-60,WRITING,3,18,6,3184,4691,queue_full=12
+candidate,steady-1/s,ALL,3,360,360,5,3489,
+candidate,steady-1/s,DISCUSSION,3,36,36,5,1557,
+candidate,steady-1/s,OVERVIEW,3,36,36,5,3686,
+candidate,steady-1/s,PUBLIC,3,36,36,5,1551,
+candidate,steady-1/s,READER,3,180,180,5,3086,
+candidate,steady-1/s,SEARCH,3,36,36,5,2016,
+candidate,steady-1/s,WRITING,3,36,36,5,1542,
+candidate,steady-3/s,ALL,3,1080,1080,53,3525,
+candidate,steady-3/s,DISCUSSION,3,108,108,5,1557,
+candidate,steady-3/s,OVERVIEW,3,108,108,202,3742,
+candidate,steady-3/s,PUBLIC,3,108,108,5,1753,
+candidate,steady-3/s,READER,3,540,540,12,3107,
+candidate,steady-3/s,SEARCH,3,108,108,166,2226,
+candidate,steady-3/s,WRITING,3,108,108,5,1551,
+candidate,steady-6/s,ALL,3,6480,3266,8052,10517,global_limit=3019 queue_full=146 queue_timeout=49
+candidate,steady-6/s,DISCUSSION,3,648,336,3374,4994,global_limit=300 queue_full=12
+candidate,steady-6/s,OVERVIEW,3,648,300,8855,12605,global_limit=297 queue_full=18 queue_timeout=33
+candidate,steady-6/s,PUBLIC,3,648,324,3796,5486,global_limit=305 queue_full=19
+candidate,steady-6/s,READER,3,3240,1655,2452,4140,global_limit=1512 queue_full=73
+candidate,steady-6/s,SEARCH,3,648,317,8851,10731,global_limit=304 queue_full=11 queue_timeout=16
+candidate,steady-6/s,WRITING,3,648,334,3647,5072,global_limit=301 queue_full=13

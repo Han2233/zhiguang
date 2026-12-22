@@ -1,0 +1,6 @@
+id,group,control_complete,control_covered,control_ms,control_verified_claims,control_verified_excerpts,candidate_complete,candidate_covered,candidate_ms,candidate_verified_claims,candidate_verified_excerpts
+G01,replay,1,2,13064,3,0,1,2,8441,3,0
+G02,replay,0,0,17140,0,2,0,0,5427,0,2
+H01,frozen_new,1,2,18395,3,0,1,2,5899,3,0
+H02,frozen_new,1,2,14936,3,0,0,0,5383,0,2
+H03,frozen_new,1,3,10797,3,0,1,3,6326,3,0

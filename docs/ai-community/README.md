@@ -1,6 +1,6 @@
 # 知光助手 · 带出处的搜索与评论问答
 
-[第五阶段混合压测与路由验收](load-20261221.md) · [第四阶段路由与故障实测](policy-20261221.md) · [第三阶段缓存与合并实测](cache-20261220.md) · [第二阶段调度实测](dispatch-20261220.md) · [第一阶段观测实测](observability-20261219.md) · [生成本地报表](../../tools/ai-observability/README.md) · [AI 工程化与验收计划](engineering-plan.md) · [等待、费用与故障恢复实测](engineering-evaluation-20261219.md)
+[收尾复测与剩余风险](finish-20261222.md) · [第五阶段混合压测与路由验收](load-20261221.md) · [第四阶段路由与故障实测](policy-20261221.md) · [第三阶段缓存与合并实测](cache-20261220.md) · [第二阶段调度实测](dispatch-20261220.md) · [第一阶段观测实测](observability-20261219.md) · [生成本地报表](../../tools/ai-observability/README.md) · [AI 工程化与验收计划](engineering-plan.md) · [等待、费用与故障恢复实测](engineering-evaluation-20261219.md)
 
 [聊天口吻第二轮](chat-style-20261219.md) · [语气与使用体验复测](tone-evaluation-20261219.md) · [回答可靠性复测](reliability-evaluation-20261217.md) · [多轮对话与记忆复测](dialogue-evaluation-20261217.md) · [@知光、私下问与划词复测](reply-context-evaluation-20261217.md) · [评论区总结复测](discussion-evaluation-20261216.md) · [百篇搜索总结复测](multi-reading-evaluation-20261216.md) · [长文伴读复测](long-reading-evaluation-20261216.md) · [长文待处理问题](reader-followups-20261216.md)
 
