@@ -21,6 +21,12 @@ public class ElasticsearchConfig {
 
     private final EsProperties props;
 
+    private static int timeoutMs(java.time.Duration value) {
+        int millis = Math.toIntExact(value.toMillis());
+        if (millis < 1) throw new IllegalArgumentException("Elasticsearch timeout must be positive");
+        return millis;
+    }
+
     @Bean
     public ElasticsearchClient elasticsearchClient() {
         BasicCredentialsProvider creds = new BasicCredentialsProvider();
@@ -31,6 +37,10 @@ public class ElasticsearchConfig {
         }
 
         RestClientBuilder builder = RestClient.builder(org.apache.http.HttpHost.create(props.getHost()))
+                .setRequestConfigCallback(request -> request
+                        .setConnectTimeout(timeoutMs(props.getConnectionTimeout()))
+                        .setConnectionRequestTimeout(timeoutMs(props.getConnectionTimeout()))
+                        .setSocketTimeout(timeoutMs(props.getSocketTimeout())))
                 .setHttpClientConfigCallback(httpClientBuilder -> httpClientBuilder
                         .setDefaultCredentialsProvider(creds));
 

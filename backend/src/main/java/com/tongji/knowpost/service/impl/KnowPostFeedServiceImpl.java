@@ -10,6 +10,7 @@ import com.tongji.knowpost.api.dto.FeedPageResponse;
 import com.tongji.knowpost.mapper.KnowPostMapper;
 import com.tongji.knowpost.model.KnowPostFeedRow;
 import com.tongji.counter.service.CounterService;
+import com.tongji.counter.service.OptionalCounterReads;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.tongji.cache.hotkey.HotKeyDetector;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -35,6 +36,7 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
     private final CounterService counterService;
+    private final OptionalCounterReads interactions = new OptionalCounterReads();
     private final Cache<String, FeedPageResponse> feedMineCache;
     private final HotKeyDetector hotKey;
     private static final Logger log = LoggerFactory.getLogger(KnowPostFeedServiceImpl.class);
@@ -90,11 +92,12 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
 
         if (base.isEmpty()) return out;
         List<String> ids = base.stream().map(FeedItemResponse::id).toList();
-        var pageCounts = counterService.getCountsBatch("knowpost", ids, List.of("like", "fav"));
-        var actions = counterService.getViewerActionsBatch("knowpost", ids, uid);
+        var pageCounts = interactions.read(() ->
+                counterService.getCountsBatch("knowpost", ids, List.of("like", "fav")));
+        var actions = interactions.read(() -> counterService.getViewerActionsBatch("knowpost", ids, uid));
         for (FeedItemResponse it : base) {
-            var viewer = actions.getOrDefault(it.id(), CounterService.ViewerActions.NONE);
-            var counts = pageCounts.get(it.id());
+            var viewer = actions.map(flags -> flags.getOrDefault(it.id(), CounterService.ViewerActions.NONE));
+            var counts = pageCounts.map(values -> values.get(it.id()));
             out.add(new FeedItemResponse(
                     it.id(),
                     it.title(),
@@ -104,10 +107,10 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
                     it.authorAvatar(),
                     it.authorNickname(),
                     it.tagJson(),
-                    counts.getOrDefault("like", 0L),
-                    counts.getOrDefault("fav", 0L),
-                    viewer.liked(),
-                    viewer.faved(),
+                    counts.map(values -> values.getOrDefault("like", 0L)).orElse(null),
+                    counts.map(values -> values.getOrDefault("fav", 0L)).orElse(null),
+                    viewer.map(CounterService.ViewerActions::liked).orElse(null),
+                    viewer.map(CounterService.ViewerActions::faved).orElse(null),
                     it.isTop()));
         }
         return out;

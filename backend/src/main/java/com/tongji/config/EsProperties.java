@@ -4,11 +4,14 @@ import lombok.Data;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.time.Duration;
 import java.util.List;
 
 @Data
 @ConfigurationProperties(prefix = "spring.elasticsearch")
 public class EsProperties {
+    private Duration connectionTimeout = Duration.ofMillis(1500);
+    private Duration socketTimeout = Duration.ofSeconds(4);
     private List<String> uris;    // 支持多个 ES 节点：spring.elasticsearch.uris
 
     // 由于 配置文件里 xpack.security.enabled: false，所以不需要账号密码了

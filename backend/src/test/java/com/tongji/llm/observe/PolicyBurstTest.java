@@ -87,6 +87,26 @@ class PolicyBurstTest {
     }
 
     @Test
+    void specificLongSummaryUsesVerifiedExcerptsOnProviderTimeout() throws Exception {
+        String condition = "末班电车夜间十一点停运，节假日除外。";
+        String article = ("导览手册。\n\n").repeat(1200) + condition;
+        var fixture = new Fixture(true, article);
+        fixture.custom = Flux.error(new java.net.SocketTimeoutException());
+        String question = "请概括结尾讲的末班电车停运时间和限制。";
+        var result = fixture.read(1, question, true);
+        assertFalse(result.has("claim"));
+        assertTrue(result.has("done"));
+        assertTrue(result.events().stream().anyMatch(event -> "excerpt".equals(event.type())
+                && event.quote().contains(condition)));
+        assertEquals("fallback", fixture.traces.getFirst().outcome());
+
+        var unsigned = fixture.read(1, question, false);
+        assertTrue(unsigned.has("error"));
+        assertFalse(unsigned.has("excerpt"));
+        fixture.assertIdle();
+    }
+
+    @Test
     void threeCompleteClaimsAllowFinalUsageButNeverWaitIndefinitelyOrExposeAFourth() throws Exception {
         for (boolean stalled : List.of(false, true)) {
             var fixture = new Fixture(true);
@@ -135,7 +155,11 @@ class PolicyBurstTest {
         volatile Flux<ChatResponse> custom;
 
         Fixture(boolean protect) throws Exception {
-            sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(BODY.getBytes(StandardCharsets.UTF_8)));
+            this(protect, BODY);
+        }
+
+        Fixture(boolean protect, String article) throws Exception {
+            sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(article.getBytes(StandardCharsets.UTF_8)));
             var settings = new AiPolicySettings();
             settings.setLedger("");
             if (!FULL) settings.setQuickFirstMs(350);
@@ -145,7 +169,7 @@ class PolicyBurstTest {
             when(posts.hasFeedVersionTable()).thenReturn(true);
             when(posts.findSourceById(eq(1L), anyBoolean())).thenReturn(
                     new KnowPostSource(1L, 2L, "published", "public", "取号", "article-1", sha, "etag", 1L));
-            when(reader.read("article-1", sha)).thenReturn(BODY);
+            when(reader.read("article-1", sha)).thenReturn(article);
             var model = mock(ChatModel.class);
             when(model.stream(any(Prompt.class))).thenAnswer(invocation ->
                     custom != null ? custom : Mono.defer(() -> {
@@ -166,12 +190,16 @@ class PolicyBurstTest {
         }
 
         Outcome read(long owner) {
+            return read(owner, "这篇文章的要点是什么？", true);
+        }
+
+        Outcome read(long owner, String question, boolean signed) {
             long start = System.nanoTime();
             var trace = new AiTrace("reader", traces::add, new AiPricing(Set.of()));
             if (policy != null) trace.protect(policy);
             List<ReadingEvent> events;
             try (var scope = trace.bind()) {
-                events = service.answerForReader(1L, "这篇文章的要点是什么？", sha, true, List.of(), null)
+                events = service.answerForReader(1L, question, signed ? sha : null, true, List.of(), null)
                         .contextWrite(ctx -> ctx.put(RagQueryService.READER_OWNER, owner))
                         .collectList().block(Duration.ofSeconds(35));
             } finally {

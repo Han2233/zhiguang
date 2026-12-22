@@ -30,6 +30,29 @@ class PublicFeedTest {
             counters, null, null, shared, revisions);
 
     @Test
+    void optionalCountersCanFailWithoutReusingActionsOrDroppingArticleChecks() {
+        when(shared.get(1, 2)).thenReturn(new PublicFeedCache.Page(List.of(row(31)), true));
+        when(counters.getCountsBatch(anyString(), anyList(), anyList()))
+                .thenThrow(new org.springframework.dao.QueryTimeoutException("redis stalled"));
+        var one = feed.getPublicFeed(1, 2, 1L);
+        var two = feed.getPublicFeed(1, 2, 2L);
+        for (var page : List.of(one, two)) {
+            assertTrue(page.hasMore());
+            var item = page.items().getFirst();
+            assertEquals("31", item.id());
+            assertNull(item.likeCount());
+            assertNull(item.favoriteCount());
+            assertNull(item.liked());
+            assertNull(item.faved());
+        }
+        verify(counters).getCountsBatch(anyString(), anyList(), anyList());
+        verifyNoMoreInteractions(counters);
+        verify(shared, times(2)).get(1, 2);
+        when(shared.get(1, 2)).thenThrow(new org.springframework.dao.QueryTimeoutException("revision"));
+        assertThrows(org.springframework.dao.QueryTimeoutException.class, () -> feed.getPublicFeed(1, 2, 2L));
+    }
+
+    @Test
     void queriesOnlyTheCurrentPageAndKeepsCountsSeparateFromViewerActions() {
         var first = row(31);
         var second = row(22);

@@ -58,6 +58,41 @@ class AiDispatchTest {
     }
 
     @Test
+    void searchAndOverviewCanShareOneExtraSeatAndYieldToOrdinarySeats() {
+        var d = new AiDispatch(limits);
+        var search = d.stream(SEARCH, 1L, null, Flux::never).subscribe();
+        var overview = d.stream(OVERVIEW, 2L, null, Flux::never).subscribe();
+        var extra = d.stream(OVERVIEW, 3L, null, Flux::never).subscribe();
+        var started = new ArrayList<String>();
+        var nextSearch = d.stream(SEARCH, 4L, null, () -> {
+            started.add("search");
+            return Flux.never();
+        }).subscribe();
+        assertEquals(3, d.snapshot().running());
+        assertEquals(1, d.snapshot().waiting());
+
+        var readers = java.util.stream.LongStream.range(5, 8)
+                .mapToObj(id -> d.stream(READER, id, null, Flux::never).subscribe()).toList();
+        var writing = d.stream(WRITING, 8L, null, () -> {
+            started.add("writing");
+            return Flux.never();
+        }).subscribe();
+        assertEquals(6, d.snapshot().running());
+        assertEquals(2, d.snapshot().waiting());
+        search.dispose();
+        assertEquals(List.of("writing"), started);
+        assertEquals(6, d.snapshot().running());
+        assertEquals(1, d.snapshot().waiting());
+
+        readers.forEach(reactor.core.Disposable::dispose);
+        overview.dispose();
+        extra.dispose();
+        nextSearch.dispose();
+        writing.dispose();
+        empty(d);
+    }
+
+    @Test
     void aFollowerCanTradeSeatsWithAnIndependentReaderEvenAtQueueLimit() {
         limits.setCapacity(2);
         limits.setQueueCapacity(1);

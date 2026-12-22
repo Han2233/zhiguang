@@ -15,6 +15,7 @@ import com.tongji.common.exception.BusinessException;
 import com.tongji.common.exception.ErrorCode;
 import com.tongji.knowpost.api.dto.FeedItemResponse;
 import com.tongji.counter.service.CounterService;
+import com.tongji.counter.service.OptionalCounterReads;
 import com.tongji.search.api.dto.SearchResponse;
 import com.tongji.search.api.dto.SuggestResponse;
 import com.tongji.search.service.SearchService;
@@ -44,6 +45,7 @@ public class SearchServiceImpl implements SearchService {
 
     private final ElasticsearchClient es;
     private final CounterService counterService;
+    private final OptionalCounterReads interactions = new OptionalCounterReads();
     /**
      * ES 索引名：zhiguang 内容统一索引。
      */
@@ -124,7 +126,8 @@ public class SearchServiceImpl implements SearchService {
                     .distinct()
                     .toList();
             if (!ids.isEmpty()) {
-                actions = counterService.getViewerActionsBatch("knowpost", ids, currentUserIdNullable);
+                actions = interactions.read(() ->
+                        counterService.getViewerActionsBatch("knowpost", ids, currentUserIdNullable)).orElse(null);
             }
         }
 
@@ -146,7 +149,7 @@ public class SearchServiceImpl implements SearchService {
             String tagJson = asString(source.get("author_tag_json"));
             Long likeCount = asLong(source.get("like_count"));
             Long favoriteCount = asLong(source.get("favorite_count"));
-            var viewer = id == null ? CounterService.ViewerActions.NONE
+            var viewer = actions == null ? null : id == null ? CounterService.ViewerActions.NONE
                     : actions.getOrDefault(id, CounterService.ViewerActions.NONE);
             items.add(new FeedItemResponse(
                     id,
@@ -159,8 +162,8 @@ public class SearchServiceImpl implements SearchService {
                     tagJson,
                     likeCount,
                     favoriteCount,
-                    viewer.liked(),
-                    viewer.faved(),
+                    viewer == null ? null : viewer.liked(),
+                    viewer == null ? null : viewer.faved(),
                     null));
         }
 

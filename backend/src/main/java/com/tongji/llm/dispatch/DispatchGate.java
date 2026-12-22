@@ -161,31 +161,35 @@ final class DispatchGate {
         return ticket;
     }
 
+    private int seatsIn(AiDispatch.Pool pool) {
+        int group = 0;
+        for (Ticket ticket : running) {
+            if (ticket.lane.pool == pool) group++;
+        }
+        return group;
+    }
+
     private boolean eligible(Lane lane) {
         if (running.size() >= capacity) return false;
-        int group = 0, lower = 0;
-        for (Ticket t : running) {
-            if (t.lane.pool == lane.pool) group++;
-            if (t.lane.priority > 0) lower++;
+        int lower = 0;
+        for (Ticket ticket : running) {
+            if (ticket.lane.priority > 0) lower++;
         }
         // Keep an interactive seat even when batch work fills all its own pools.
         if (lane.priority > 0 && capacity > 1 && lower >= capacity - 1) return false;
-        // Retrieval, source checks and replay may overlap. Never lend model concurrency:
-        // extra readers must not multiply a burst of 429s or consume the other lanes' slots.
+        int group = seatsIn(lane.pool);
         if (model) return lane != Lane.READER || group < lane.pool.limit;
         if (group < lane.pool.limit) return true;
-        // Preserve room for a different lane even if every active request is a reader.
-        return lane == Lane.READER && group < capacity - 1
-                && group < lane.pool.limit + limits.getReaderExtraSlots();
+        if (lane == Lane.READER) {
+            return group < capacity - 1 && group < lane.pool.limit + limits.getReaderExtraSlots();
+        }
+        // At most one extra search operation, with at least one global seat left after admission.
+        return lane.pool == AiDispatch.Pool.SEARCH && group == lane.pool.limit
+                && running.size() < capacity - 1;
     }
 
-    private boolean borrowingReader() {
-        if (model || limits.getReaderExtraSlots() == 0) return false;
-        int readers = 0;
-        for (Ticket ticket : running) {
-            if (ticket.lane == Lane.READER && ++readers >= Lane.READER.pool.limit) return true;
-        }
-        return false;
+    private boolean needsBorrowedSeat(Lane lane) {
+        return !model && seatsIn(lane.pool) >= lane.pool.limit;
     }
 
     private boolean parkReader(Ticket ticket) {
@@ -231,18 +235,20 @@ final class DispatchGate {
 
     private Ticket nextEligible(long now) {
         Ticket next = null;
-        boolean borrowed = borrowingReader();
+        boolean borrowed = false;
         long best = Long.MIN_VALUE;
         for (Ticket candidate : waiting) {
             long waited = now - candidate.submitted();
             if (candidate.expired || waited >= patience || !eligible(candidate.lane)) continue;
             // An earlier arrival overtakes a newer, higher-priority job after a bounded head start.
             long rank = waited - candidate.lane.priority * aging;
-            // A reader can borrow only when no eligible request needs its ordinary pool seat.
-            if (borrowed && next != null && (candidate.lane == Lane.READER) != (next.lane == Lane.READER)) {
-                if (candidate.lane == Lane.READER) continue;
+            // A pool may borrow only after eligible requests with ordinary seats.
+            boolean candidateBorrows = needsBorrowedSeat(candidate.lane);
+            if (next != null && candidateBorrows != borrowed) {
+                if (candidateBorrows) continue;
             } else if (rank <= best) continue;
             next = candidate;
+            borrowed = candidateBorrows;
             best = rank;
         }
         return next;

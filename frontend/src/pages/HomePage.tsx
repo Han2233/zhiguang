@@ -80,7 +80,9 @@ function Highlights({ items }: { items: FeedItem[] }) {
               <Link to={"/post/" + item.id}>
                 <b>{String(batch * 5 + i + 1).padStart(2, "0")}</b>
                 <span>{item.title}</span>
-                <small aria-label={(item.likeCount ?? 0) + " 个赞"}><HeartIcon width={18} height={18} />{item.likeCount ?? 0}</small>
+                {item.likeCount != null && (
+                  <small aria-label={item.likeCount + " 个赞"}><HeartIcon width={18} height={18} />{item.likeCount}</small>
+                )}
               </Link>
             </li>
           ))}

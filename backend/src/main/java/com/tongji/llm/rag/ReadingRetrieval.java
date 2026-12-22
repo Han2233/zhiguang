@@ -91,6 +91,21 @@ final class ReadingRetrieval {
         return List.copyOf(result);
     }
 
+    static List<ReadingPassage> summaryFallback(String body, String question) {
+        var ranked = facts(body, question, List.of(), 6);
+        if (!END.matcher(question).find() || body.isBlank()) return ranked;
+        var ending = windows(body).getLast();
+        var result = new ArrayList<>(EvidenceSpans.split(ending).reversed().stream()
+                .filter(passage -> passage.text().codePoints().anyMatch(Character::isLetterOrDigit))
+                .limit(1).toList());
+        for (var passage : ranked) {
+            if (!ending.text().contains(passage.text()) && !passage.text().contains(ending.text())) {
+                include(result, passage, 7);
+            }
+        }
+        return result.isEmpty() ? ranked : List.copyOf(result);
+    }
+
     private static List<ReadingPassage> contextualFacts(String body, String query, List<ReadingPassage> vectors, int limit) {
         var blocks = new ArrayList<ReadingPassage>();
         var offsets = new ArrayList<Integer>();

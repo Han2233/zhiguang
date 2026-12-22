@@ -46,10 +46,10 @@ export type FeedItem = {
   authorAvatar?: string; // 后端字段名为 authorAvatar
   authorAvator?: string; // 兼容历史拼写
   authorNickname: string;
-  likeCount?: number;
-  favoriteCount?: number;
-  liked?: boolean;
-  faved?: boolean;
+  likeCount?: number | null;
+  favoriteCount?: number | null;
+  liked?: boolean | null;
+  faved?: boolean | null;
   isTop?: boolean;
   visible?: VisibleScope;
 };

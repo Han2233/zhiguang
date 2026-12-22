@@ -205,9 +205,11 @@ public class RagQueryService {
         boolean longArticle = body.length() > 8000;
         // The generic answer API accepts caller-selected limits. Only the fixed reader presets
         // with a verified page fingerprint and no conversation/focus may use a public digest.
-        var key = budget == READER_BUDGET && pageSha != null && focus == null
-                && history.questions().isEmpty() && history.answers().isEmpty()
+        boolean verifiedStandalone = budget == READER_BUDGET && pageSha != null && focus == null
+                && history.questions().isEmpty() && history.answers().isEmpty();
+        var key = verifiedStandalone
                 ? PublicReadingSummaries.key(source.version(), sha, model, longArticle, reviewLong, question) : null;
+        boolean longOverview = verifiedStandalone && longArticle && ReadingRetrieval.isSummary(question);
         trace.elapsed("retrieval", retrievalStart);
         boolean routed = key != null && trace.routeSummaries();
         Runnable verify = () -> trace.run("verify", () -> checkCurrent(source));
@@ -220,7 +222,7 @@ public class RagQueryService {
         } else {
             answer = summaries.read(key, trace, verify, generate);
         }
-        if (key == null || !trace.governed()) return answer;
+        if (!trace.governed() || key == null && !longOverview) return answer;
         // Outside singleflight: every reader checks their own source. Never publish an excerpt as a summary.
         var emitted = new java.util.concurrent.atomic.AtomicBoolean();
         return answer.doOnNext(event -> {
@@ -228,7 +230,9 @@ public class RagQueryService {
         }).onErrorResume(error -> {
             if (emitted.get() || !canQuote(error)) return Flux.error(error);
             return Flux.defer(() -> {
-                var excerpts = excerpts(body);
+                boolean targeted = longOverview && key == null;
+                var passages = targeted ? ReadingRetrieval.summaryFallback(body, question) : ReadingPassage.split(body);
+                var excerpts = excerpts(passages, targeted ? question : null);
                 if (excerpts.isEmpty()) return Flux.error(error);
                 trace.fallback(error);
                 return Flux.fromIterable(excerpts).doOnNext(event -> verify.run()).doOnComplete(verify);
@@ -244,10 +248,16 @@ public class RagQueryService {
         };
     }
 
-    private static List<ReadingEvent> excerpts(String body) {
+    private static List<ReadingEvent> excerpts(List<ReadingPassage> passages, String question) {
         var events = new ArrayList<ReadingEvent>();
-        for (var passage : ReadingPassage.split(body)) {
-            for (var span : EvidenceSpans.split(passage)) {
+        var scorer = question == null ? null : CommunityRanker.passageScorer(CommunityRanker.topic(question));
+        for (var passage : passages) {
+            var spans = EvidenceSpans.split(passage);
+            if (scorer != null) {
+                spans = spans.stream().sorted(java.util.Comparator.comparingDouble(
+                        (ReadingPassage span) -> scorer.applyAsDouble(span.text())).reversed()).toList();
+            }
+            for (var span : spans) {
                 String text = span.text().strip();
                 if (text.startsWith("#") || text.startsWith("![") || text.contains("://")
                         || text.startsWith("版权") || text.startsWith("转载")) continue;
@@ -255,6 +265,7 @@ public class RagQueryService {
                 if (quote == null) continue;
                 events.add(new ReadingEvent("excerpt", quote.text(), quote.quote(), quote.line(), quote.endLine()));
                 if (events.size() == 2) return events;
+                if (scorer != null) break;
             }
         }
         return events;

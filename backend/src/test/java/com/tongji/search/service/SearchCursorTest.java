@@ -52,6 +52,17 @@ class SearchCursorTest {
         assertTrue(guest.stream().noneMatch(item -> item.liked() || item.faved()));
         verify(counters).getViewerActionsBatch("knowpost", List.of("2", "1"), 42L);
         verifyNoMoreInteractions(counters);
+
+        when(counters.getViewerActionsBatch("knowpost", List.of("2", "1"), 99L))
+                .thenThrow(new org.springframework.data.redis.RedisConnectionFailureException("offline"));
+        var offline = search.search("知识", 20, null, null, 99L).items();
+        assertEquals(List.of("2", "1"), offline.stream().map(FeedItemResponse::id).toList());
+        assertEquals(7L, offline.getFirst().likeCount());
+        assertNull(offline.getFirst().liked());
+        assertNull(offline.getFirst().faved());
+        assertNull(search.search("知识", 20, null, null, 42L).items().getFirst().liked());
+        assertFalse(search.search("知识", 20, null, null, null).items().getFirst().liked());
+        verify(counters).getViewerActionsBatch("knowpost", List.of("2", "1"), 42L);
     }
 
     @Test

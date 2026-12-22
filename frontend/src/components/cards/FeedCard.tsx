@@ -16,14 +16,14 @@ export default function FeedCard({ item, ...options }: Props) {
       teacher={{ name: item.authorNickname, avatarUrl: item.authorAvatar ?? item.authorAvator }}
       coverImage={item.coverImage}
       to={"/post/" + item.id}
-      footerExtra={
+      footerExtra={item.liked === null || item.faved === null ? null : (
         <LikeFavBar
           entityId={item.id}
           compact
           initialCounts={{ like: item.likeCount ?? 0, fav: item.favoriteCount ?? 0 }}
           initialState={{ liked: item.liked, faved: item.faved }}
         />
-      }
+      )}
     />
   );
 }
