@@ -83,7 +83,7 @@ canal:
   intervalMs: 1000
 counter:
   rebuild:
-    enabled: false
+    # Kafka 历史恢复使用独立离线入口。以下配置只用于日常读时修复。
     lock:
       ttl-ms: 5000
       watchdog-ms: 30000

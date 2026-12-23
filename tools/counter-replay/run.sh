@@ -24,14 +24,16 @@ if [[ "${MAVEN_OFFLINE:-1}" == 1 ]]; then maven+=(-o); fi
 "${maven[@]}" test-compile
 redis_id=
 kafka_id=
+shadow_id=
 cleanup() {
   if [[ -n "$kafka_id" ]]; then docker rm -fv "$kafka_id" >/dev/null || true; fi
+  if [[ -n "$shadow_id" ]]; then docker rm -fv "$shadow_id" >/dev/null || true; fi
   if [[ -n "$redis_id" ]]; then docker rm -fv "$redis_id" >/dev/null || true; fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-export REPLAY_RUN REPLAY_PORT REPLAY_REDIS REPLAY_SHA REPLAY_OUT
+export REPLAY_SHADOW REPLAY_RUN REPLAY_PORT REPLAY_REDIS REPLAY_SHA REPLAY_OUT
 REPLAY_RUN=$(python3 -c 'import base64,uuid;print(base64.urlsafe_b64encode(uuid.uuid4().bytes).decode().rstrip("="))')
 REPLAY_PORT=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 REPLAY_SHA=$(git -C "$repo" rev-parse HEAD)
@@ -40,6 +42,13 @@ flags=(--pull=never --rm -d --label "zhiguang.replay=$REPLAY_RUN" --security-opt
 redis_id=$(docker run "${flags[@]}" --memory=96m --cpus=1 --user redis --tmpfs /data:size=8m \
   -p 127.0.0.1::6379 redis:7.4-alpine redis-server --save '' --appendonly no)
 REPLAY_REDIS=$(docker port "$redis_id" 6379/tcp | awk -F: 'NR==1{print $NF}')
+shadow_id=$(docker run "${flags[@]}" --memory=96m --cpus=1 --user redis --tmpfs /data:size=8m \
+  -p 127.0.0.1::6379 redis:7.4-alpine redis-server --save '' --appendonly no)
+REPLAY_SHADOW=$(docker port "$shadow_id" 6379/tcp | awk -F: 'NR==1{print $NF}')
+for i in {1..30}; do
+  if docker exec "$shadow_id" redis-cli -n 15 SET replay:owner "$REPLAY_RUN" | grep -q OK; then break; fi
+  sleep 0.2
+done
 for i in {1..30}; do
   if docker exec "$redis_id" redis-cli SET replay:owner "$REPLAY_RUN" | grep -q OK; then break; fi
   sleep 0.2

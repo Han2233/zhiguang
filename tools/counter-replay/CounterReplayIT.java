@@ -6,12 +6,13 @@ import com.tongji.counter.schema.CounterKeys;
 import com.tongji.counter.service.impl.CounterServiceImpl;
 import org.apache.kafka.clients.admin.*;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.*;
-import org.springframework.core.env.MapPropertySource;
+import java.nio.file.Files;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -37,12 +38,14 @@ public class CounterReplayIT {
     static final String BROKER = "127.0.0.1:" + Integer.parseInt(System.getenv("REPLAY_PORT"));
     static final String OWNER = Objects.requireNonNull(System.getenv("REPLAY_RUN"));
     static final TopicPartition TP = new TopicPartition(CounterTopics.EVENTS, 0);
+    static final int SHADOW = Integer.parseInt(System.getenv("REPLAY_SHADOW"));
+    static final String STATUS = CounterRebuildConsumer.STATUS;
     static final int POSTS = 32, USERS = 64;
     static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
 
     @Configuration
     @EnableKafka
-    @Import({CounterAggregationConsumer.class, CounterRebuildConsumer.class})
+    @Import(CounterAggregationConsumer.class)
     static class Listeners {
         @Bean
         ConcurrentKafkaListenerContainerFactory<String, String> kafkaListenerContainerFactory() {
@@ -68,43 +71,60 @@ public class CounterReplayIT {
 
     @Test
     void collectMeasurements() throws Exception {
-        run(false);
+        run();
     }
 
     // This entry point runs only in the disposable child process.
     public static void main(String[] args) throws Exception {
         if (!List.of("interrupt-after-write", OWNER).equals(Arrays.asList(args))) throw new IllegalArgumentException();
-        new CounterReplayIT().run(true);
+        try (var shadow = new Recovery(3)) {
+            shadow.replay();
+        }
     }
 
-    private void run(boolean interrupt) throws Exception {
+    private static class Recovery implements AutoCloseable {
+        final LettuceConnectionFactory factory;
+        final StringRedisTemplate copy;
+        Recovery(int db) {
+            var config = new RedisStandaloneConfiguration("127.0.0.1", SHADOW);
+            config.setDatabase(db);
+            factory = new LettuceConnectionFactory(config);
+            factory.afterPropertiesSet();
+            copy = new StringRedisTemplate(factory);
+        }
+        String replay() throws Exception {
+            return replay(copy);
+        }
+        String replay(StringRedisTemplate target) throws Exception {
+            var client = new Properties();
+            client.setProperty("bootstrap.servers", BROKER);
+            client.setProperty("group.id", REBUILD);
+            try (var reader = CounterRebuildConsumer.reader(client)) {
+                return CounterRebuildConsumer.rebuild(reader, target);
+            }
+        }
+        String status() { return copy.opsForValue().get(STATUS); }
+        @Override public void close() { factory.destroy(); }
+    }
+
+    private void run() throws Exception {
+        try (var owner = new Recovery(15)) {
+            assertEquals(OWNER, owner.copy.opsForValue().get("replay:owner"));
+        }
         var connection = new LettuceConnectionFactory("127.0.0.1", Integer.parseInt(System.getenv("REPLAY_REDIS")));
         connection.afterPropertiesSet();
         try (var kafka = Admin.create(Map.of("bootstrap.servers", BROKER));
              var spring = new AnnotationConfigApplicationContext()) {
             admin = kafka;
             context = spring;
-            redis = interrupt ? new StringRedisTemplate(connection) {
-                @Override public <T> T execute(RedisScript<T> script, List<String> keys, Object... args) {
-                    super.execute(script, keys, args);
-                    Runtime.getRuntime().halt(73); // Child only. Redis replied, listener has not acknowledged.
-                    throw new AssertionError();
-                }
-            } : new StringRedisTemplate(connection);
+            redis = new StringRedisTemplate(connection);
             assertEquals(OWNER, redis.opsForValue().get("replay:owner"));
             assertEquals(OWNER, admin.describeCluster().clusterId().get(45, TimeUnit.SECONDS));
-            if (!interrupt) admin.createTopics(List.of(new NewTopic(TP.topic(), 1, (short)1))).all().get();
-            spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("experiment",
-                    Map.of("counter.rebuild.enabled", "true")));
+            admin.createTopics(List.of(new NewTopic(TP.topic(), 1, (short)1))).all().get();
             spring.registerBean(ObjectMapper.class, () -> JSON);
             spring.registerBean(StringRedisTemplate.class, () -> redis);
             spring.register(Listeners.class);
             spring.refresh();
-            if (interrupt) {
-                listener(REBUILD).start();
-                Thread.sleep(25000);
-                throw new AssertionError("Missing crash injection");
-            }
             var factory = new DefaultKafkaProducerFactory<String, String>(Map.of("bootstrap.servers", BROKER,
                     "acks", "all", "enable.idempotence", true, "retries", 3, "max.in.flight.requests.per.connection", 1),
                     new StringSerializer(), new StringSerializer());
@@ -159,99 +179,129 @@ public class CounterReplayIT {
         finally { listener(LIVE).stop(); }
         context.getBean(CounterAggregationConsumer.class).flush();
         assertEquals(POSTS * 2, matchedFields("beforeLoss"));
-        assertEquals(0, likes("8001"));
+        // The former group has already read everything. A rebuild must ignore it and leave it alone.
+        seek(REBUILD, sent);
+        clearSnapshots(8);
+        try (var partial = new Recovery(1)) {
+            partial.replay();
+            check("partialLossCopy", POSTS * 2, matchedFields(partial.copy, "partial"));
+            check("originalRetained", 48, matchedFields("partialSource"));
+            assertThrows(IllegalStateException.class, () -> partial.replay(redis));
+            assertThrows(IllegalStateException.class, partial::replay);
+        }
+
         clearSnapshots(POSTS);
         redis.delete(bitmaps);
         assertEquals(0, activeBits());
         assertEquals(0, matchedFields("afterLoss"));
-        replayTo(sent);
-        int baseline = matchedFields("firstReplay");
-        check("emptyTarget", POSTS * 2, baseline);
-        assertEquals(POSTS * 2, baseline, "Stop if the intact-history control fails");
-        check("restoredUserFlags", active, activeBits());
-        boolean unliked = actions.unlike(TYPE, id(0), 1);
-        check("canUnlikeAfterFullLoss", 1, unliked ? 1 : 0);
-        if (unliked) assertTrue(actions.like(TYPE, id(0), 1)); // Keep subsequent comparisons equivalent.
-
-        clearSnapshots(POSTS);
-        // A new record proves the resumed listener has actually processed the tail.
-        assertTrue(actions.like(TYPE, "8001", 1));
-        template.flush();
-        long tail = end();
-        assertEquals(sent + (unliked ? 3 : 1), tail);
-        replayTo(tail);
-        assertEquals(1, likes("8001"));
-        check("secondLossSameGroup", POSTS * 2, matchedFields("restart"));
-
-        clearSnapshots(POSTS);
-        seek(REBUILD, 0);
-        replayTo(tail);
-        check("emptyTargetExplicitRewind", POSTS * 2, matchedFields("manualReset"));
-
-        clearSnapshots(8);
-        seek(REBUILD, 0);
-        replayTo(tail);
-        check("partialLossRewind", POSTS * 2, matchedFields("partial"));
-
-        clearSnapshots(POSTS);
-        seek(REBUILD, 0);
+        var properties = Path.of("test-kafka.properties");
+        Files.writeString(properties, "bootstrap.servers=" + BROKER + "\ngroup.id=" + REBUILD + "\n");
+        CounterRebuildConsumer.main(new String[]{properties.toString(), Integer.toString(SHADOW)});
+        try (var first = new Recovery(0)) {
+            assertEquals("READY end=" + sent + " posts=" + POSTS + " active=" + active, first.status());
+            check("emptyTarget", POSTS * 2, matchedFields(first.copy, "firstReplay"));
+            assertEquals(0, matchedFields("untouchedSource"));
+            var restored = new CounterServiceImpl(first.copy, producer, ignored -> {}, null);
+            int correct = 0, positive = 0;
+            for (int p = 0; p < POSTS; p++) for (int i = 1; i <= USERS; i++) {
+                long uid = i % 2 == 0 ? i + BitmapShard.CHUNK_SIZE : i;
+                boolean like = restored.isLiked(TYPE, id(p), uid), fav = restored.isFaved(TYPE, id(p), uid);
+                if (like == ((p + i) % 3 != 0)) correct++;
+                if (fav == ((p + i) % 2 == 0 && (p + i) % 5 != 0)) correct++;
+                if (like) positive++;
+                if (fav) positive++;
+            }
+            check("restoredUserFlags", active, positive);
+            check("allUserChoices", POSTS * USERS * 2, correct);
+        }
+        try (var rerun = new Recovery(2)) {
+            rerun.replay();
+            check("secondLossSameGroup", POSTS * 2, matchedFields(rerun.copy, "restart"));
+        }
         crashChild();
-        results.put("committedAfterCrash", committed(REBUILD));
-        results.put("firstLikeBeforeRestart", likes(id(0)));
-        assertEquals(0, committed(REBUILD));
-        assertEquals(1, likes(id(0)));
-        replayTo(tail);
-        check("crashBeforeAck", POSTS * 2, matchedFields("crash"));
-        check("firstLikeAfterRestart", expected[0][0], likes(id(0)));
+        try (var fresh = new Recovery(4)) {
+            fresh.replay();
+            check("crashThenFreshRun", POSTS * 2, matchedFields(fresh.copy, "crash"));
+            check("firstLikeAfterRestart", expected[0][0], snapshot(fresh.copy, id(0))[0]);
+        }
 
-        // Same business event twice at distinct offsets, then a wrong-type key and a valid event.
+        try (var failed = new Recovery(5)) {
+            // Force SETBIT to fail on the second post, after the target has passed the empty check.
+            var inject = new StringRedisTemplate(failed.factory) {
+                @Override public <T> T execute(RedisScript<T> script, List<String> keys, Object... args) {
+                    T result = super.execute(script, keys, args);
+                    opsForHash().put(CounterKeys.bitmapKey("like", TYPE, id(1), 0), "fault", "wrongtype");
+                    return result;
+                }
+            };
+            assertThrows(org.springframework.dao.DataAccessException.class, () -> failed.replay(inject));
+            assertTrue(failed.status().startsWith("BUILDING "));
+            results.put("writeFailure", "incomplete");
+            assertTrue(failed.copy.hasKey(CounterKeys.bitmapKey("like", TYPE, id(0), 0)));
+            assertFalse(failed.copy.hasKey(CounterKeys.bitmapKey("like", TYPE, id(2), 0)));
+        }
+        try (var repaired = new Recovery(6)) {
+            repaired.replay();
+            check("freshRunAfterWriteFailure", POSTS * 2, matchedFields(repaired.copy, "afterFailure"));
+        }
+
         var duplicate = CounterEvent.of(TYPE, "8002", "like", 1, 1, 1);
         producer.publish(duplicate);
         producer.publish(duplicate);
-        redis.opsForHash().put(key("8003"), "fault", "wrongtype");
-        assertTrue(actions.like(TYPE, "8003", 1));
-        assertTrue(actions.like(TYPE, "8004", 1));
         template.flush();
-        assertEquals(tail + 4, end());
-        replayTo(tail + 4);
-        check("sameBusinessActionTwice", 1, likes("8002"));
-        assertEquals(1, likes("8004"));
-        results.put("failedRecordOffset", tail + 2);
-        results.put("committedAfterFailure", committed(REBUILD));
-        assertEquals("wrongtype", redis.opsForHash().get(key("8003"), "fault"));
-        redis.delete(key("8003"));
-        assertTrue(actions.like(TYPE, "8005", 1));
-        template.flush();
-        replayTo(tail + 5);
-        assertEquals(1, likes("8005"));
-        check("failedRedisWriteAfterRestart", 1, likes("8003"));
+        assertEquals(sent + 2, end());
+        try (var repeated = new Recovery(7)) {
+            repeated.replay();
+            check("sameBusinessActionTwice", 1, snapshot(repeated.copy, "8002")[0]);
+        }
 
-        // Both consumer groups receive exactly one new action. Flush once after they have committed.
-        seek(LIVE, tail + 5);
+        // Separate databases: each processor sees the new action, each copy should contain one like.
+        seek(LIVE, sent + 2);
         listener(LIVE).start();
-        listener(REBUILD).start();
-        try {
+        try (var isolated = new Recovery(8)) {
             assertTrue(actions.like(TYPE, "8006", 1));
             template.flush();
-            awaitOffset(REBUILD, tail + 6);
-            awaitOffset(LIVE, tail + 6);
-        } finally {
-            listener(LIVE).stop();
-            listener(REBUILD).stop();
+            isolated.replay();
+            awaitOffset(LIVE, sent + 3);
+            context.getBean(CounterAggregationConsumer.class).flush();
+            check("onlineAndReplay", 1, likes("8006"));
+            check("stagedDuringOnline", 1, snapshot(isolated.copy, "8006")[0]);
+        } finally { listener(LIVE).stop(); }
+        assertEquals(sent, committed(REBUILD));
+        try (var restored = new Recovery(0)) {
+            // Exercise cancellation against the isolated copy after correctness checks.
+            var probe = new CounterServiceImpl(restored.copy, producer, ignored -> {}, null);
+            check("canUnlikeAfterFullLoss", 1, probe.unlike(TYPE, id(0), 1) ? 1 : 0);
+            assertFalse(probe.isLiked(TYPE, id(0), 1));
+            template.flush();
         }
-        assertEquals(1, likes("8006"));
-        results.put("beforeNormalFlush", likes("8006"));
-        context.getBean(CounterAggregationConsumer.class).flush();
-        check("onlineAndReplay", 1, likes("8006"));
-
-        // Simulate expired history by truncating the prefix of this temporary topic.
-        clearSnapshots(POSTS);
+        // Append after the range is frozen, independent of the speed of the reader.
+        try (var moving = new Recovery(11)) {
+            var append = new StringRedisTemplate(moving.factory) {
+                @Override public <T> T execute(RedisScript<T> script, List<String> keys, Object... args) {
+                    T result = super.execute(script, keys, args);
+                    producer.publish(CounterEvent.of(TYPE, "8007", "like", 1, 1, 1));
+                    template.flush();
+                    return result;
+                }
+            };
+            assertThrows(IllegalStateException.class, () -> moving.replay(append));
+            assertTrue(moving.status().startsWith("BUILDING "));
+            results.put("movingHistory", "rejected");
+        }
+        template.send(TP.topic(), "{bad").get();
+        try (var invalid = new Recovery(9)) {
+            assertThrows(java.io.IOException.class, invalid::replay);
+            assertTrue(invalid.status().startsWith("BUILDING "));
+            results.put("malformedHistory", "rejected");
+        }
         admin.deleteRecords(Map.of(TP, RecordsToDelete.beforeOffset(prefix))).all().get();
-        admin.deleteConsumerGroupOffsets(REBUILD, Set.of(TP)).all().get();
-        assertEquals(-1, committed(REBUILD));
         results.put("removedPrefixEvents", prefix);
-        replayTo(tail + 6);
-        check("missingPrefix", POSTS * 2, matchedFields("shortHistory"));
+        try (var expired = new Recovery(10)) {
+            assertThrows(IllegalStateException.class, expired::replay);
+            assertNull(expired.status());
+            results.put("shortHistory", "rejected");
+        }
         JSON.writerWithDefaultPrettyPrinter().writeValue(Path.of(System.getenv("REPLAY_OUT")).toFile(), results);
     }
 
@@ -259,9 +309,17 @@ public class CounterReplayIT {
         Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-Xmx160m", "-XX:ActiveProcessorCount=2", "-cp", System.getProperty("surefire.test.class.path"),
                 getClass().getName(), "interrupt-after-write", OWNER).inheritIO().start();
-        try {
-            assertTrue(child.waitFor(40, TimeUnit.SECONDS), "child timeout");
-            assertEquals(73, child.exitValue());
+        try (var partial = new Recovery(3)) {
+            String first = CounterKeys.bitmapKey("like", TYPE, id(0), 0);
+            long expiry = System.nanoTime() + TimeUnit.SECONDS.toNanos(40);
+            while (!partial.copy.hasKey(first) && child.isAlive() && System.nanoTime() < expiry) Thread.sleep(5);
+            assertTrue(partial.copy.hasKey(first));
+            child.destroyForcibly();
+            assertTrue(child.waitFor(10, TimeUnit.SECONDS));
+            assertNotEquals(0, child.exitValue());
+            assertTrue(partial.status().startsWith("BUILDING "));
+            results.put("killedCopy", "incomplete");
+            assertThrows(IllegalStateException.class, partial::replay);
         } finally {
             if (child.isAlive()) child.destroyForcibly();
         }
@@ -277,7 +335,6 @@ public class CounterReplayIT {
 
     private void clearSnapshots(int count) {
         for (int p = 0; p < count; p++) redis.delete(key(id(p)));
-        redis.delete(key("8001"));
     }
 
     private long activeBits() {
@@ -290,8 +347,8 @@ public class CounterReplayIT {
     }
 
     // No getCounts() here: its on-read bitmap repair would obscure a replay failure.
-    private int[] snapshot(String id) {
-        byte[] raw = redis.execute((RedisCallback<byte[]>) c -> c.stringCommands().get(key(id).getBytes(UTF_8)));
+    private int[] snapshot(StringRedisTemplate db, String id) {
+        byte[] raw = db.execute((RedisCallback<byte[]>) c -> c.stringCommands().get(key(id).getBytes(UTF_8)));
         if (raw == null) return null;
         assertEquals(20, raw.length);
         var bytes = ByteBuffer.wrap(raw);
@@ -299,15 +356,17 @@ public class CounterReplayIT {
     }
 
     private int likes(String id) {
-        int[] value = snapshot(id);
+        int[] value = snapshot(redis, id);
         return value == null ? 0 : value[0];
     }
 
-    private int matchedFields(String label) {
+    private int matchedFields(String label) { return matchedFields(redis, label); }
+
+    private int matchedFields(StringRedisTemplate db, String label) {
         int[][] values = new int[POSTS][];
         int matches = 0;
         for (int p = 0; p < POSTS; p++) {
-            values[p] = snapshot(id(p));
+            values[p] = snapshot(db, id(p));
             if (values[p] == null) continue;
             for (int k = 0; k < 2; k++) if (values[p][k] == expected[p][k]) matches++;
         }
@@ -338,12 +397,5 @@ public class CounterReplayIT {
         long expiry = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
         while (committed(group) < target && System.nanoTime() < expiry) Thread.sleep(100);
         assertEquals(target, committed(group), group);
-    }
-
-    private void replayTo(long offset) throws Exception {
-        var container = listener(REBUILD);
-        container.start();
-        try { awaitOffset(REBUILD, offset); }
-        finally { container.stop(); }
     }
 }
