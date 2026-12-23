@@ -1,0 +1,90 @@
+{
+  "revision" : "ee23f9d682cf64ee3702a6b3a3ea887491d188a2",
+  "posts" : 32,
+  "users" : 64,
+  "checks" : {
+    "partialLossCopy" : {
+      "passed" : true,
+      "expected" : 64,
+      "observed" : 64
+    },
+    "originalRetained" : {
+      "passed" : true,
+      "expected" : 48,
+      "observed" : 48
+    },
+    "emptyTarget" : {
+      "passed" : true,
+      "expected" : 64,
+      "observed" : 64
+    },
+    "restoredUserFlags" : {
+      "passed" : true,
+      "expected" : 2186,
+      "observed" : 2186
+    },
+    "allUserChoices" : {
+      "passed" : true,
+      "expected" : 4096,
+      "observed" : 4096
+    },
+    "secondLossSameGroup" : {
+      "passed" : true,
+      "expected" : 64,
+      "observed" : 64
+    },
+    "crashThenFreshRun" : {
+      "passed" : true,
+      "expected" : 64,
+      "observed" : 64
+    },
+    "firstLikeAfterRestart" : {
+      "passed" : true,
+      "expected" : 43,
+      "observed" : 43
+    },
+    "freshRunAfterWriteFailure" : {
+      "passed" : true,
+      "expected" : 64,
+      "observed" : 64
+    },
+    "sameBusinessActionTwice" : {
+      "passed" : true,
+      "expected" : 1,
+      "observed" : 1
+    },
+    "onlineAndReplay" : {
+      "passed" : true,
+      "expected" : 1,
+      "observed" : 1
+    },
+    "stagedDuringOnline" : {
+      "passed" : true,
+      "expected" : 1,
+      "observed" : 1
+    },
+    "canUnlikeAfterFullLoss" : {
+      "passed" : true,
+      "expected" : 1,
+      "observed" : 1
+    }
+  },
+  "events" : 3958,
+  "activeBeforeLoss" : 2186,
+  "expectedByPost" : [ [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 26 ], [ 43, 26 ] ],
+  "beforeLoss" : [ [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 26 ], [ 43, 26 ] ],
+  "partial" : [ [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 26 ], [ 43, 26 ] ],
+  "partialSource" : [ null, null, null, null, null, null, null, null, [ 42, 25 ], [ 43, 25 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 26 ], [ 43, 26 ] ],
+  "afterLoss" : [ null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null ],
+  "firstReplay" : [ [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 26 ], [ 43, 26 ] ],
+  "untouchedSource" : [ null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null ],
+  "restart" : [ [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 26 ], [ 43, 26 ] ],
+  "killedCopy" : "incomplete",
+  "crash" : [ [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 26 ], [ 43, 26 ] ],
+  "writeFailure" : "incomplete",
+  "afterFailure" : [ [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 26 ], [ 43, 26 ] ],
+  "movingHistory" : "rejected",
+  "malformedHistory" : "rejected",
+  "removedPrefixEvents" : 988,
+  "shortHistory" : "rejected"
+}
