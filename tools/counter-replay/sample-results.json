@@ -1,0 +1,84 @@
+{
+  "revision" : "9ca065ea9bbb448d0ec47a2c21a10ab9ead0acf3",
+  "posts" : 32,
+  "users" : 64,
+  "checks" : {
+    "emptyTarget" : {
+      "passed" : true,
+      "observed" : 64,
+      "expected" : 64
+    },
+    "restoredUserFlags" : {
+      "passed" : false,
+      "observed" : 0,
+      "expected" : 2186
+    },
+    "canUnlikeAfterFullLoss" : {
+      "passed" : false,
+      "observed" : 0,
+      "expected" : 1
+    },
+    "secondLossSameGroup" : {
+      "passed" : false,
+      "observed" : 0,
+      "expected" : 64
+    },
+    "emptyTargetExplicitRewind" : {
+      "passed" : true,
+      "observed" : 64,
+      "expected" : 64
+    },
+    "partialLossRewind" : {
+      "passed" : false,
+      "observed" : 16,
+      "expected" : 64
+    },
+    "crashBeforeAck" : {
+      "passed" : false,
+      "observed" : 63,
+      "expected" : 64
+    },
+    "firstLikeAfterRestart" : {
+      "passed" : false,
+      "observed" : 44,
+      "expected" : 43
+    },
+    "sameBusinessActionTwice" : {
+      "passed" : false,
+      "observed" : 2,
+      "expected" : 1
+    },
+    "failedRedisWriteAfterRestart" : {
+      "passed" : false,
+      "observed" : 0,
+      "expected" : 1
+    },
+    "onlineAndReplay" : {
+      "passed" : false,
+      "observed" : 2,
+      "expected" : 1
+    },
+    "missingPrefix" : {
+      "passed" : false,
+      "observed" : 48,
+      "expected" : 64
+    }
+  },
+  "events" : 3958,
+  "activeBeforeLoss" : 2186,
+  "expectedByPost" : [ [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 26 ], [ 43, 26 ] ],
+  "beforeLoss" : [ [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 26 ], [ 43, 26 ] ],
+  "afterLoss" : [ null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null ],
+  "firstReplay" : [ [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 26 ], [ 43, 26 ] ],
+  "restart" : [ null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null ],
+  "manualReset" : [ [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 26 ], [ 43, 26 ] ],
+  "partial" : [ [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 25 ], [ 43, 25 ], [ 84, 50 ], [ 86, 50 ], [ 86, 52 ], [ 84, 52 ], [ 86, 52 ], [ 86, 52 ], [ 84, 52 ], [ 86, 52 ], [ 86, 50 ], [ 84, 50 ], [ 86, 50 ], [ 86, 50 ], [ 84, 52 ], [ 86, 52 ], [ 86, 52 ], [ 84, 52 ], [ 86, 52 ], [ 86, 52 ], [ 84, 50 ], [ 86, 50 ], [ 86, 50 ], [ 84, 50 ], [ 86, 52 ], [ 86, 52 ] ],
+  "committedAfterCrash" : 0,
+  "firstLikeBeforeRestart" : 1,
+  "crash" : [ [ 44, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 26 ], [ 43, 26 ] ],
+  "failedRecordOffset" : 3961,
+  "committedAfterFailure" : 3963,
+  "beforeNormalFlush" : 1,
+  "removedPrefixEvents" : 988,
+  "shortHistory" : [ null, null, null, null, null, null, null, null, [ 42, 25 ], [ 43, 25 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 25 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 26 ], [ 43, 26 ], [ 43, 26 ], [ 42, 25 ], [ 43, 25 ], [ 43, 25 ], [ 42, 25 ], [ 43, 26 ], [ 43, 26 ] ]
+}
